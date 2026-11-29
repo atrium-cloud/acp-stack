@@ -772,8 +772,8 @@ impl AgentSupervisor {
     }
 
     /// `POST /v1/sessions/{id}/delete`. The local row and its prompts/events are hard-deleted
-    /// along with its subagents whatever Agent runs; an Agent-side delete the owning Agent did
-    /// not confirm is kept pending for its next list sync. An unknown id returns `Ok(None)`.
+    /// along with its subagents whatever Agent runs; the Agent-side delete is kept pending
+    /// for the owning Agent's next list sync, which re-sends it. An unknown id returns `Ok(None)`.
     pub async fn delete_session(
         &self,
         session_id: &str,
@@ -790,13 +790,15 @@ impl AgentSupervisor {
             Err(StackError::AgentNotRunning) => None,
             Err(error) => return Err(error),
         };
+        // Pending even when confirmed: a sync listed before the delete filters the row out,
+        // and the next sync re-sends the idempotent delete and clears it.
         let pending_attempts = match &owner {
             Some(bridge) if bridge.capabilities().supports_delete_session() => {
                 match bridge
                     .delete_session(AcpSessionId::new(record.agent_session_id.clone()))
                     .await
                 {
-                    Ok(()) => None,
+                    Ok(()) => 0,
                     Err(error) => {
                         tracing::warn!(
                             error = %crate::error::report(&error),
@@ -804,11 +806,11 @@ impl AgentSupervisor {
                             agent_id = %record.agent_id,
                             "agent session/delete failed; the next list sync retries it"
                         );
-                        Some(1)
+                        1
                     }
                 }
             }
-            _ => Some(0),
+            _ => 0,
         };
         self.cancel_prompts_for_session(session_id).await;
         // Updates already queued land before the wipe and are deleted with the session,
@@ -849,7 +851,7 @@ impl AgentSupervisor {
         let delete_session_id = session_id.to_owned();
         let deleted = state
             .write(move |store| {
-                store.delete_session_with_pending(&delete_session_id, pending_attempts)
+                store.delete_session_with_pending(&delete_session_id, Some(pending_attempts))
             })
             .await;
         forget().await;

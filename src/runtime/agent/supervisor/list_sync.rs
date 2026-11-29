@@ -66,7 +66,10 @@ async fn run_list_sync_loop(
             &*shared.state.lock().await,
             AgentState::Running(running) if Arc::ptr_eq(running, &bridge)
         );
-        if !current || !bridge.capabilities().supports_list_sessions() {
+        let capabilities = bridge.capabilities();
+        if !current
+            || !(capabilities.supports_list_sessions() || capabilities.supports_delete_session())
+        {
             return;
         }
         if let Err(error) = sync_bridge_sessions(&shared.list_sync, &bridge, &target).await {
@@ -81,17 +84,21 @@ async fn run_list_sync_loop(
     }
 }
 
-/// List the bridge's sessions and record them, under the single-flight gate. Rows carry
-/// the agent id the bridge was spawned with, so every sync of one bridge agrees.
+/// Send pending deletes, then list the bridge's sessions and record them, under the
+/// single-flight gate; `None` when the Agent cannot list. Rows carry the agent id the
+/// bridge was spawned with, so every sync of one bridge agrees.
 async fn sync_bridge_sessions(
     list_sync: &ListSyncShared,
     bridge: &Arc<AcpBridge>,
     target: &ListSyncTarget,
-) -> Result<ListSyncReport> {
+) -> Result<Option<ListSyncReport>> {
     let _gate = list_sync.gate.lock().await;
     let agent_id = bridge.agent_id().to_owned();
     if bridge.capabilities().supports_delete_session() {
         send_pending_deletes(bridge, &agent_id, &target.state).await?;
+    }
+    if !bridge.capabilities().supports_list_sessions() {
+        return Ok(None);
     }
     let sessions = bridge.list_sessions().await?;
     let mut skipped_invalid_cwd = 0_u32;
@@ -151,10 +158,10 @@ async fn sync_bridge_sessions(
         synced_at: Utc::now().to_rfc3339_opts(SecondsFormat::Nanos, true),
     };
     *list_sync.last.write().await = Some(report.clone());
-    Ok(report)
+    Ok(Some(report))
 }
 
-/// Send the `session/delete` calls recorded while this Agent could not confirm them.
+/// Send the `session/delete` calls recorded for this Agent, each until it confirms or gives up.
 async fn send_pending_deletes(
     bridge: &AcpBridge,
     agent_id: &str,
@@ -179,6 +186,7 @@ async fn send_pending_deletes(
                     agent_id,
                     agent_session_id,
                     attempts = attempts + 1,
+                    given_up = attempts + 1 >= PENDING_SESSION_DELETE_MAX_ATTEMPTS,
                     "list sync: pending agent session/delete failed"
                 );
                 false
@@ -195,25 +203,17 @@ async fn send_pending_deletes(
 }
 
 impl AgentSupervisor {
-    /// The running bridge when it can list sessions, or the status that says why not.
-    async fn listing_bridge(&self) -> std::result::Result<Arc<AcpBridge>, SessionListSyncResult> {
-        let bridge = match &*self.state.lock().await {
-            AgentState::Running(bridge) => Arc::clone(bridge),
+    /// The running bridge, or the not-running status.
+    async fn running_bridge(&self) -> std::result::Result<Arc<AcpBridge>, SessionListSyncResult> {
+        match &*self.state.lock().await {
+            AgentState::Running(bridge) => Ok(Arc::clone(bridge)),
             AgentState::Stopped
             | AgentState::Starting
             | AgentState::Stopping
-            | AgentState::Updating => {
-                return Err(SessionListSyncResult::without_sync(
-                    SessionListSyncStatus::NotRunning,
-                ));
-            }
-        };
-        if !bridge.capabilities().supports_list_sessions() {
-            return Err(SessionListSyncResult::without_sync(
-                SessionListSyncStatus::Unsupported,
-            ));
+            | AgentState::Updating => Err(SessionListSyncResult::without_sync(
+                SessionListSyncStatus::NotRunning,
+            )),
         }
-        Ok(bridge)
     }
 
     /// Sync ACP `session/list` results into local state now; discovery only, rows land
@@ -225,7 +225,7 @@ impl AgentSupervisor {
         workspace_root: &str,
         state: &StateHandle,
     ) -> Result<SessionListSyncResult> {
-        let bridge = match self.listing_bridge().await {
+        let bridge = match self.running_bridge().await {
             Ok(bridge) => bridge,
             Err(result) => return Ok(result),
         };
@@ -234,7 +234,11 @@ impl AgentSupervisor {
             workspace_root: workspace_root.to_owned(),
             state: state.clone(),
         };
-        let report = sync_bridge_sessions(&self.list_sync, &bridge, &target).await?;
+        let Some(report) = sync_bridge_sessions(&self.list_sync, &bridge, &target).await? else {
+            return Ok(SessionListSyncResult::without_sync(
+                SessionListSyncStatus::Unsupported,
+            ));
+        };
         Ok(SessionListSyncResult {
             attempted: true,
             status: SessionListSyncStatus::Synced,
@@ -246,10 +250,13 @@ impl AgentSupervisor {
 
     /// The running agent's last successful sync, background or forced, without listing.
     pub async fn last_listed_sessions_sync(&self) -> SessionListSyncResult {
-        let bridge = match self.listing_bridge().await {
+        let bridge = match self.running_bridge().await {
             Ok(bridge) => bridge,
             Err(result) => return result,
         };
+        if !bridge.capabilities().supports_list_sessions() {
+            return SessionListSyncResult::without_sync(SessionListSyncStatus::Unsupported);
+        }
         match &*self.list_sync.last.read().await {
             Some(report) if std::ptr::eq(report.bridge.as_ptr(), Arc::as_ptr(&bridge)) => {
                 SessionListSyncResult {

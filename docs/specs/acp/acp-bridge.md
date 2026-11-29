@@ -186,8 +186,8 @@ ACP session lifecycle calls pass CWDs as paths because ACP has no directory-hand
 
 `session/close` is surfaced as history-preserving close in `acp-stack`; it keeps local session history intact. `POST /v1/sessions/{id}/detach` sends the same `session/close` for a session the running adapter has attached and leaves the row `available`, so the next prompt re-attaches it through `session/resume` or `session/load`. `session/delete` (`POST /v1/sessions/{id}/delete`) is the destructive counterpart:
 
-- The agent removes the session from its own history.
-- The runtime then hard-deletes the local session row together with its prompts and per-session events.
+- The runtime hard-deletes the local session row together with its prompts and per-session events at once, whatever Agent owns the session and whether or not it runs.
+- The owning Agent removes the session from its own history through `session/delete`, sent at once when that Agent is running and otherwise when it next runs, up to three attempts.
 - Permission log rows stay in the durable security log, and the external log mirror is upsert-only, so mirrored rows are not retracted.
 - Repeat deletes and unknown ids succeed silently, matching ACP's idempotency requirement.
 

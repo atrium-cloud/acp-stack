@@ -726,7 +726,19 @@ async fn delete_session_without_the_agent_capability_wipes_the_row_and_keeps_it_
 
 #[tokio::test]
 async fn deleting_a_session_while_its_agent_is_stopped_sends_the_delete_on_the_next_sync() {
-    let harness = Harness::spawn().await;
+    assert_stopped_delete_is_sent_on_the_next_sync(Harness::spawn().await).await;
+}
+
+#[tokio::test]
+async fn an_agent_without_session_list_still_receives_pending_deletes() {
+    let harness = Harness::spawn_with(|config| {
+        config.agent.args.push("--no-cap-list-session".to_owned());
+    })
+    .await;
+    assert_stopped_delete_is_sent_on_the_next_sync(harness).await;
+}
+
+async fn assert_stopped_delete_is_sent_on_the_next_sync(harness: Harness) {
     let session_id = create_session(&harness).await;
     let lookup_id = session_id.clone();
     let agent_session_id = harness
