@@ -341,6 +341,38 @@ fn spawn_gate_probe_runs_exec_only_binary_when_header_read_is_denied() {
 }
 
 #[test]
+fn spawn_gate_probe_waits_out_a_lingering_write_descriptor() {
+    const WRITER_HOLD: std::time::Duration = std::time::Duration::from_millis(50);
+
+    let tempdir = TempDir::new().expect("tempdir");
+    let binary = tempdir.path().join("busy-agent");
+    std::fs::write(&binary, b"#!/bin/sh\n").expect("write script");
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod script");
+    let writer = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&binary)
+        .expect("open script for writing");
+    match std::process::Command::new(&binary).spawn() {
+        Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+        Ok(mut child) => {
+            // This kernel execs a file that is open for writing, so there is nothing to wait out.
+            child.wait().expect("reap direct spawn");
+            return;
+        }
+        Err(error) => panic!("direct spawn of the held script failed: {error}"),
+    }
+    let holder = std::thread::spawn(move || {
+        std::thread::sleep(WRITER_HOLD);
+        drop(writer);
+    });
+
+    verify_binary_spawns(&binary, &host(tempdir.path()), &[])
+        .expect("the probe must retry until the write descriptor closes");
+    holder.join().expect("join writer holder");
+}
+
+#[test]
 fn version_token_parses_common_version_lines() {
     assert_eq!(
         version_token_from_output("pi-acp 0.1.0\n").as_deref(),

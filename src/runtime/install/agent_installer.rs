@@ -786,20 +786,46 @@ pub(crate) fn verify_binary_spawns(
     command
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    match command.spawn() {
-        Ok(mut child) => {
-            kill_process_group(&mut child);
-            if let Err(error) = child.wait() {
-                tracing::debug!(%error, path = %path.display(), "spawn-gate child reap failed");
+    let mut attempt = 1;
+    loop {
+        match command.spawn() {
+            Ok(mut child) => {
+                kill_process_group(&mut child);
+                if let Err(error) = child.wait() {
+                    tracing::debug!(%error, path = %path.display(), "spawn-gate child reap failed");
+                }
+                return Ok(());
             }
-            Ok(())
+            // A child forked while the binary was being written still holds its write
+            // descriptor until that child execs, and the kernel refuses to exec meanwhile.
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && attempt < SPAWN_BUSY_ATTEMPTS =>
+            {
+                let delay = crate::time_util::exponential_backoff_delay(
+                    attempt,
+                    SPAWN_BUSY_BACKOFF_BASE,
+                    SPAWN_BUSY_BACKOFF_MAX,
+                    SPAWN_BUSY_BACKOFF_MAX_EXPONENT,
+                );
+                tracing::warn!(%error, attempt, path = %path.display(), "spawn-gate binary is busy; retrying");
+                std::thread::sleep(delay);
+                attempt += 1;
+            }
+            Err(source) => {
+                return Err(StackError::AgentInstallerBinaryUnrunnable {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
         }
-        Err(source) => Err(StackError::AgentInstallerBinaryUnrunnable {
-            path: path.to_path_buf(),
-            source,
-        }),
     }
 }
+
+const SPAWN_BUSY_ATTEMPTS: u32 = 5;
+const SPAWN_BUSY_BACKOFF_BASE: Duration = Duration::from_millis(20);
+const SPAWN_BUSY_BACKOFF_MAX: Duration = Duration::from_millis(200);
+const SPAWN_BUSY_BACKOFF_MAX_EXPONENT: u32 = 4;
 
 /// `<path> --version` under the same narrow environment the install steps use, refused when the
 /// workload identity could swap the binary.
