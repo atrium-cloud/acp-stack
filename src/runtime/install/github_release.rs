@@ -263,7 +263,14 @@ fn download_given_archive(archive: &GivenArchive, host: &str) -> Result<Vec<u8>>
         host: host.to_owned(),
         reason,
     };
-    let response = build_client(host)?
+    // Redirects keep the initial URL's scheme rule.
+    let client = crate::http_client::blocking_client_builder()
+        .timeout(REQUEST_TIMEOUT)
+        .user_agent(USER_AGENT)
+        .https_only(!GIVEN_ARCHIVE_SCHEMES.contains(&"http"))
+        .build()
+        .map_err(|source| fetch_failed(crate::error::report(&source)))?;
+    let response = client
         .get(&archive.url)
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)

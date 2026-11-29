@@ -765,7 +765,9 @@ impl StartInitRequest {
         args.agent_update = self.agent_update;
         args.agent_update_frequency = self.agent_update_frequency;
         args.agent_version = self.agent_version;
-        args.agent_components = self.agent_components;
+        args.agent_components = self
+            .agent_components
+            .filter(|components| components.harness.is_some() || components.adapter.is_some());
         args.existing_agent = self
             .existing_agent
             .as_deref()
