@@ -103,8 +103,7 @@ pub(crate) async fn sessions_delete_handler(
         });
     }
     let target = state.existing_session_target(&stored_target_id).await?;
-    // The supervisor settles the session's pending permissions after the agent
-    // confirms and before the local wipe.
+    // The supervisor settles the session's pending permissions before the local wipe.
     let deleted = target
         .supervisor
         .delete_session(

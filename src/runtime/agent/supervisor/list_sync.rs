@@ -3,6 +3,7 @@
 
 use super::*;
 use chrono::{SecondsFormat, Utc};
+use std::collections::HashSet;
 use std::sync::Weak;
 
 /// Single-flight gate plus the last finished sync, shared by the background loop and
@@ -88,8 +89,11 @@ async fn sync_bridge_sessions(
     target: &ListSyncTarget,
 ) -> Result<ListSyncReport> {
     let _gate = list_sync.gate.lock().await;
-    let sessions = bridge.list_sessions().await?;
     let agent_id = bridge.agent_id().to_owned();
+    if bridge.capabilities().supports_delete_session() {
+        send_pending_deletes(bridge, &agent_id, &target.state).await?;
+    }
+    let sessions = bridge.list_sessions().await?;
     let mut skipped_invalid_cwd = 0_u32;
     let mut records = Vec::new();
     for session in sessions {
@@ -130,6 +134,13 @@ async fn sync_bridge_sessions(
     let counts = target
         .state
         .write(move |store| {
+            // Read in the write, so a delete landing during the listing is not imported back.
+            let pending: HashSet<String> = store
+                .pending_session_deletes(&agent_id)?
+                .into_iter()
+                .map(|(agent_session_id, _)| agent_session_id)
+                .collect();
+            records.retain(|record| !pending.contains(&record.agent_session_id));
             store.record_session_list_sync(&target_id, &agent_id, records, skipped_invalid_cwd)
         })
         .await?;
@@ -141,6 +152,46 @@ async fn sync_bridge_sessions(
     };
     *list_sync.last.write().await = Some(report.clone());
     Ok(report)
+}
+
+/// Send the `session/delete` calls recorded while this Agent could not confirm them.
+async fn send_pending_deletes(
+    bridge: &AcpBridge,
+    agent_id: &str,
+    state: &StateHandle,
+) -> Result<()> {
+    let read_agent_id = agent_id.to_owned();
+    let pending = state
+        .read(move |store| store.pending_session_deletes(&read_agent_id))
+        .await?;
+    for (agent_session_id, attempts) in pending {
+        if attempts >= PENDING_SESSION_DELETE_MAX_ATTEMPTS {
+            continue;
+        }
+        let confirmed = match bridge
+            .delete_session(AcpSessionId::new(agent_session_id.clone()))
+            .await
+        {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(
+                    error = %crate::error::report(&error),
+                    agent_id,
+                    agent_session_id,
+                    attempts = attempts + 1,
+                    "list sync: pending agent session/delete failed"
+                );
+                false
+            }
+        };
+        let agent_id = agent_id.to_owned();
+        state
+            .write(move |store| {
+                store.settle_pending_session_delete(&agent_id, &agent_session_id, confirmed)
+            })
+            .await?;
+    }
+    Ok(())
 }
 
 impl AgentSupervisor {

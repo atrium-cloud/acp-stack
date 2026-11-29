@@ -771,9 +771,9 @@ impl AgentSupervisor {
             .await
     }
 
-    /// `POST /v1/sessions/{id}/delete`. The agent confirms first, then the local row and its
-    /// prompts/events are hard-deleted along with its subagents; an unknown id returns
-    /// `Ok(None)` per ACP's silent-repeat rule.
+    /// `POST /v1/sessions/{id}/delete`. The local row and its prompts/events are hard-deleted
+    /// along with its subagents whatever Agent runs; an Agent-side delete the owning Agent did
+    /// not confirm is kept pending for its next list sync. An unknown id returns `Ok(None)`.
     pub async fn delete_session(
         &self,
         session_id: &str,
@@ -784,23 +784,38 @@ impl AgentSupervisor {
         let Some(record) = lookup_client_session(state, session_id).await? else {
             return Ok(None);
         };
-        let bridge = self.bridge().await?;
-        // Another Agent may answer an unknown id with success, which would wipe a row
-        // whose session the owning Agent still holds and lists back in later.
-        if record.agent_id != bridge.agent_id() {
-            return Err(StackError::SessionAgentMismatch {
-                id: record.id,
-                agent_id: record.agent_id,
-                running_agent_id: bridge.agent_id().to_owned(),
-            });
-        }
-        bridge
-            .delete_session(AcpSessionId::new(record.agent_session_id.clone()))
-            .await?;
+        // Only the owning Agent is told: another may answer an unknown id with success.
+        let owner = match self.bridge().await {
+            Ok(bridge) => (bridge.agent_id() == record.agent_id).then_some(bridge),
+            Err(StackError::AgentNotRunning) => None,
+            Err(error) => return Err(error),
+        };
+        let pending_attempts = match &owner {
+            Some(bridge) if bridge.capabilities().supports_delete_session() => {
+                match bridge
+                    .delete_session(AcpSessionId::new(record.agent_session_id.clone()))
+                    .await
+                {
+                    Ok(()) => None,
+                    Err(error) => {
+                        tracing::warn!(
+                            error = %crate::error::report(&error),
+                            session_id,
+                            agent_id = %record.agent_id,
+                            "agent session/delete failed; the next list sync retries it"
+                        );
+                        Some(1)
+                    }
+                }
+            }
+            _ => Some(0),
+        };
         self.cancel_prompts_for_session(session_id).await;
         // Updates already queued land before the wipe and are deleted with the session,
         // and any subagent they announce is in the tree read below.
-        bridge.drain_session_events().await;
+        if let Some(bridge) = &owner {
+            bridge.drain_session_events().await;
+        }
         let root_session_id = session_id.to_owned();
         let subagents = state
             .read(move |store| store.subagent_sessions(&root_session_id))
@@ -823,16 +838,21 @@ impl AgentSupervisor {
         // A cached id would route later updates for this agent session to the deleted
         // row. Forgotten before the delete so updates in between re-read it, and again
         // after so an entry they cached from the pre-delete row goes too.
-        for session in &doomed {
-            bridge.forget_session(&session.agent_session_id).await;
-        }
+        let forget = || async {
+            if let Some(bridge) = &owner {
+                for session in &doomed {
+                    bridge.forget_session(&session.agent_session_id).await;
+                }
+            }
+        };
+        forget().await;
         let delete_session_id = session_id.to_owned();
         let deleted = state
-            .write(move |store| store.delete_session(&delete_session_id))
+            .write(move |store| {
+                store.delete_session_with_pending(&delete_session_id, pending_attempts)
+            })
             .await;
-        for session in &doomed {
-            bridge.forget_session(&session.agent_session_id).await;
-        }
+        forget().await;
         deleted
     }
 

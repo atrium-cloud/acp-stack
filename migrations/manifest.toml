@@ -189,3 +189,9 @@ id = 32
 name = "capabilities_fork_point"
 sqlite_file = "032_capabilities_fork_point.sqlite.sql"
 postgres_file = "032_capabilities_fork_point.postgres.sql"
+
+[[migration]]
+id = 33
+name = "session_pending_deletes"
+sqlite_file = "033_session_pending_deletes.sqlite.sql"
+postgres_file = "033_session_pending_deletes.postgres.sql"

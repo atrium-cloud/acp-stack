@@ -33,6 +33,7 @@ const MIGRATED_TABLES: &[(&str, i64)] = &[
     ("session_change_counter", 29),
     ("session_tombstones", 29),
     ("session_subagents", 30),
+    ("session_pending_deletes", 33),
 ];
 
 const MANIFEST_TOML: &str = include_str!("../../migrations/manifest.toml");
@@ -308,6 +309,14 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         postgres_file: "032_capabilities_fork_point.postgres.sql",
         sqlite: include_str!("../../migrations/032_capabilities_fork_point.sqlite.sql"),
         postgres: include_str!("../../migrations/032_capabilities_fork_point.postgres.sql"),
+    },
+    Migration {
+        id: 33,
+        name: "session_pending_deletes",
+        sqlite_file: "033_session_pending_deletes.sqlite.sql",
+        postgres_file: "033_session_pending_deletes.postgres.sql",
+        sqlite: include_str!("../../migrations/033_session_pending_deletes.sqlite.sql"),
+        postgres: include_str!("../../migrations/033_session_pending_deletes.postgres.sql"),
     },
 ];
 

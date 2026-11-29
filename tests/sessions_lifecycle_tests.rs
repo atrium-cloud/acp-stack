@@ -683,45 +683,121 @@ async fn delete_session_removes_the_row_and_repeats_silently() {
     assert_eq!(repeat_body["data"]["deleted"], false);
 }
 
-#[tokio::test]
-async fn delete_session_reports_unsupported_capability_and_keeps_the_row() {
-    let harness = Harness::spawn_with(|config| {
-        config.agent.args.push("--no-cap-delete-session".to_owned());
-    })
-    .await;
-    let client = http();
-    let session_id = create_session(&harness).await;
-    let permission_id = append_pending_acp_permission(&harness, &session_id).await;
-
-    let delete = client
+async fn delete_session_body(harness: &Harness, session_id: &str) -> Value {
+    let delete = http()
         .post(format!(
-            "{}/v1/sessions/{}/delete",
-            harness.base_url, session_id
+            "{}/v1/sessions/{session_id}/delete",
+            harness.base_url
         ))
         .header("Authorization", session_bearer())
         .send()
         .await
         .expect("delete");
-    assert_eq!(delete.status(), StatusCode::NOT_IMPLEMENTED);
-    let body: Value = delete.json().await.expect("delete json");
-    assert_eq!(body["error"]["code"], "agent.unsupported_capability");
+    assert_eq!(delete.status(), StatusCode::OK);
+    delete.json().await.expect("delete json")
+}
 
-    let get = client
-        .get(format!("{}/v1/sessions/{}", harness.base_url, session_id))
+#[tokio::test]
+async fn delete_session_without_the_agent_capability_wipes_the_row_and_keeps_it_pending() {
+    let harness = Harness::spawn_with(|config| {
+        config.agent.args.push("--no-cap-delete-session".to_owned());
+    })
+    .await;
+    let session_id = create_session(&harness).await;
+    let permission_id = append_pending_acp_permission(&harness, &session_id).await;
+
+    let body = delete_session_body(&harness, &session_id).await;
+    assert_eq!(body["data"]["deleted"], true);
+    let (row, permission, pending) = harness
+        .state
+        .read(move |store| {
+            Ok((
+                store.get_session(&session_id)?,
+                store.get_permission_request(&permission_id)?,
+                store.pending_session_deletes("placebo")?,
+            ))
+        })
+        .await
+        .expect("session, permission and pending delete lookup");
+    assert!(row.is_none());
+    assert_eq!(permission.expect("permission exists").status, "cancelled");
+    assert!(matches!(pending.as_slice(), [(_, 0)]), "{pending:?}");
+}
+
+#[tokio::test]
+async fn deleting_a_session_while_its_agent_is_stopped_sends_the_delete_on_the_next_sync() {
+    let harness = Harness::spawn().await;
+    let session_id = create_session(&harness).await;
+    let lookup_id = session_id.clone();
+    let agent_session_id = harness
+        .state
+        .read(move |store| store.get_session(&lookup_id))
+        .await
+        .expect("session lookup")
+        .expect("session exists")
+        .agent_session_id;
+    harness.stop_agent().await;
+
+    let body = delete_session_body(&harness, &session_id).await;
+    assert_eq!(body["data"]["deleted"], true);
+    harness.start_agent().await;
+    // A forced sync starts after any in-flight one, so the pending delete has been sent.
+    let listed = http()
+        .get(format!("{}/v1/sessions?sync=true", harness.base_url))
         .header("Authorization", session_bearer())
         .send()
         .await
-        .expect("get");
-    assert_eq!(get.status(), StatusCode::OK);
-    // A delete the agent refused leaves the session's turn, and its pending
-    // permission, untouched.
-    let permission = harness
+        .expect("list sessions");
+    assert_eq!(listed.status(), StatusCode::OK);
+
+    let (row, relisted, pending) = harness
         .state
-        .read(move |store| store.get_permission_request(&permission_id))
+        .read(move |store| {
+            Ok((
+                store.get_session(&session_id)?,
+                store.get_session_by_target_agent_session_id("placebo", &agent_session_id)?,
+                store.pending_session_deletes("placebo")?,
+            ))
+        })
         .await
-        .expect("permission lookup")
-        .expect("permission exists");
-    assert_eq!(permission.status, "pending");
+        .expect("session and pending delete lookup");
+    assert!(row.is_none());
+    assert!(relisted.is_none());
+    assert!(pending.is_empty(), "{pending:?}");
+}
+
+#[tokio::test]
+async fn a_session_another_agent_owns_is_deleted_and_kept_pending_for_its_owner() {
+    let harness = Harness::spawn().await;
+    let record = NewSessionRecord {
+        id: "sess_other_agent".to_owned(),
+        agent_id: "opencode".to_owned(),
+        cwd: harness.workspace_root.to_string_lossy().into_owned(),
+        title: None,
+        metadata_json: "{}".to_owned(),
+    };
+    harness
+        .state
+        .write(move |store| {
+            store.insert_session_for_target("placebo", "opencode-session".to_owned(), record)
+        })
+        .await
+        .expect("session inserted");
+
+    let body = delete_session_body(&harness, "sess_other_agent").await;
+    assert_eq!(body["data"]["deleted"], true);
+    let (row, pending) = harness
+        .state
+        .read(|store| {
+            Ok((
+                store.get_session("sess_other_agent")?,
+                store.pending_session_deletes("opencode")?,
+            ))
+        })
+        .await
+        .expect("session and pending delete lookup");
+    assert!(row.is_none());
+    assert_eq!(pending, vec![("opencode-session".to_owned(), 0)]);
 }
 
 async fn append_pending_acp_permission(harness: &Harness, session_id: &str) -> String {

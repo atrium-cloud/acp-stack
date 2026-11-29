@@ -34,6 +34,10 @@ const PROMPT_CANCEL_SETTLE_BUDGET: Duration = Duration::from_secs(20);
 /// only place the settle becomes observable.
 const PROMPT_CANCEL_SETTLE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// List syncs that send one pending Agent-side delete before giving up on it; its
+/// session still stays out of later listings.
+const PENDING_SESSION_DELETE_MAX_ATTEMPTS: u32 = 3;
+
 /// Decision reason recorded on permission requests settled by a session cancel.
 const CANCELLED_SESSION_PERMISSION_REASON: &str = "session-cancelled";
 

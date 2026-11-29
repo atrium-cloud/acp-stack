@@ -198,7 +198,7 @@ impl Harness {
         assert_eq!(response.status(), StatusCode::OK, "agent stop failed");
     }
 
-    async fn start_agent(&self) {
+    pub async fn start_agent(&self) {
         let client = http();
         let response = client
             .post(format!("{}/v1/agent/start", self.base_url))

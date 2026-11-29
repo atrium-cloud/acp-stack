@@ -1040,11 +1040,33 @@ impl StateStore {
     /// `session/delete`). Permission rows stay: they are the durable security
     /// log, not session history. A root's subagents are deleted with it.
     pub fn delete_session(&self, id: &str) -> Result<Option<SessionRecord>> {
+        self.delete_session_with_pending(id, None)
+    }
+
+    /// [`Self::delete_session`] that, given `pending_attempts`, also records in the same
+    /// transaction the Agent-side delete the session's owning Agent has yet to confirm.
+    pub fn delete_session_with_pending(
+        &self,
+        id: &str,
+        pending_attempts: Option<u32>,
+    ) -> Result<Option<SessionRecord>> {
         let Some(record) = self.get_session(id)? else {
             return Ok(None);
         };
         let now = current_timestamp();
         self.persist_many_with_outbox("sessions", &now, |conn| {
+            if let Some(attempts) = pending_attempts {
+                conn.execute(
+                    r#"
+                    INSERT INTO session_pending_deletes
+                        (agent_id, agent_session_id, attempts, created_at)
+                    VALUES (?1, ?2, ?3, ?4)
+                    ON CONFLICT(agent_id, agent_session_id) DO UPDATE SET
+                        attempts = excluded.attempts
+                    "#,
+                    params![record.agent_id, record.agent_session_id, attempts, now],
+                )?;
+            }
             let mut ids = super::subagents::subagent_ids_of_root(conn, id)?;
             // The associations reference the rows below, so they go first.
             conn.execute(
@@ -1061,6 +1083,33 @@ impl StateStore {
             Ok(ids)
         })?;
         Ok(Some(record))
+    }
+
+    /// The Agent-side deletes `agent_id` has yet to confirm, as `(agent_session_id, attempts)`.
+    pub fn pending_session_deletes(&self, agent_id: &str) -> Result<Vec<(String, u32)>> {
+        let mut statement = self.connection().prepare(
+            "SELECT agent_session_id, attempts FROM session_pending_deletes WHERE agent_id = ?1",
+        )?;
+        let rows = statement.query_map(params![agent_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Drop a pending delete the Agent confirmed, or count one more failed attempt at it.
+    pub fn settle_pending_session_delete(
+        &self,
+        agent_id: &str,
+        agent_session_id: &str,
+        confirmed: bool,
+    ) -> Result<()> {
+        let sql = if confirmed {
+            "DELETE FROM session_pending_deletes WHERE agent_id = ?1 AND agent_session_id = ?2"
+        } else {
+            "UPDATE session_pending_deletes SET attempts = attempts + 1 \
+             WHERE agent_id = ?1 AND agent_session_id = ?2"
+        };
+        self.connection()
+            .execute(sql, params![agent_id, agent_session_id])?;
+        Ok(())
     }
 
     pub fn update_session_status(&self, id: &str, status: &str) -> Result<()> {
