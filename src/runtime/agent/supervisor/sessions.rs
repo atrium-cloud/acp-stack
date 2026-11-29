@@ -30,6 +30,7 @@ impl AgentSupervisor {
         let PartitionedMcpServers { accepted, skipped } =
             bridge.capabilities().partition_mcp_servers(mcp_servers)?;
         let accepted_names = crate::runtime::agent::mcp::server_names(&accepted);
+        let list_sync_gate = self.list_sync.gate.lock().await;
         // Any early return below drops `pending_updates`, which discards what it held.
         let (response, pending_updates) = bridge.new_session(cwd_path, accepted).await?;
         let agent_session_id = response.session_id.0.to_string();
@@ -288,6 +289,7 @@ impl AgentSupervisor {
                     })
             })
             .await?;
+        drop(list_sync_gate);
         pending_updates.release(&record.id).await;
         Ok(SessionAttachOutcome {
             record,
@@ -565,6 +567,7 @@ impl AgentSupervisor {
         // already queued; they must be durable before the parent's log is
         // copied.
         bridge.drain_session_events().await;
+        let list_sync_gate = self.list_sync.gate.lock().await;
         let (response, pending_updates) = fork_at(
             &bridge,
             &parent_agent_session_id,
@@ -650,6 +653,7 @@ impl AgentSupervisor {
                     })
             })
             .await?;
+        drop(list_sync_gate);
         pending_updates.release(&record.id).await;
         Ok(SessionAttachOutcome {
             record,

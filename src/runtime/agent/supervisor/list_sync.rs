@@ -10,8 +10,9 @@ use std::sync::Weak;
 /// forced syncs.
 #[derive(Default)]
 pub(super) struct ListSyncShared {
-    /// Held across one `session/list` call and its write, so syncs never overlap.
-    gate: TokioMutex<()>,
+    /// Held across one `session/list` call and its write, so syncs never overlap, and
+    /// across a session create or fork, so a sync never imports the row it is about to insert.
+    pub(super) gate: TokioMutex<()>,
     last: RwLock<Option<ListSyncReport>>,
 }
 
