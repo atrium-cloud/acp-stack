@@ -373,6 +373,7 @@ fn github_release_install_path_has_no_host_tool_prerequisites() {
         binary_name: "agent".to_owned(),
         checksums_asset: None,
         version_pin: None,
+        given_archive: None,
     };
     let tempdir = TempDir::new().expect("tempdir");
     assert!(missing_required_tools(&spec, &host(tempdir.path()), tempdir.path()).is_empty());

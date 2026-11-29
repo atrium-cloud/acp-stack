@@ -284,6 +284,7 @@ fn adapter_kind_entry() -> RegistryEntry {
                 }),
                 ..InstallSet::default()
             },
+            archive: None,
             update: Default::default(),
         }),
     }

@@ -178,6 +178,12 @@ test -x "$managed_adapter"
 creates = "pi-acp"
 required_tools = ["curl", "unzip", "node"]
 
+# Layout of an archive a caller hands to update or init; the shell recipe stays the install lane.
+[agents.adapter.archive]
+asset_pattern = "pi-acp-*.tar.gz"
+archive = "tar.gz"
+binary_name = "pi-acp"
+
 [agents.adapter.update]
 shell_rerun = true
 

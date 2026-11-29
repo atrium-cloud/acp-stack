@@ -16,8 +16,9 @@ use crate::config::{AgentConfig, AgentInstallConfig};
 use crate::error::{Result, StackError};
 use crate::runtime::agent::acp_bridge::resolve_command_path;
 use crate::runtime::install::agent_registry::{
-    ArchiveKind, InstallSet, RegistryEntry, RegistryKind,
+    ArchiveKind, GithubInstall, InstallSet, RegistryEntry, RegistryKind,
 };
+use crate::runtime::install::github_release::GivenArchive;
 use crate::runtime::install::install_ownership::install_components;
 use crate::runtime::process_runner::HostExec;
 use crate::state::{
@@ -25,8 +26,8 @@ use crate::state::{
     INSTALLER_STATUS_RUNNING, InstallerRunFinish, InstallerRunInput, StateHandle, StateStore,
 };
 
-pub(crate) use self::execute::install_one_with_fallback;
 pub use self::execute::install_resolved_capture;
+pub(crate) use self::execute::{FallbackChain, install_given_archive, install_one_with_fallback};
 pub use self::step_logs::persist_step_logs_to_disk;
 pub(crate) use self::step_runners::npm_version_for_pin;
 
@@ -738,6 +739,8 @@ pub(super) enum ResolvedInstallSpec {
         binary_name: String,
         checksums_asset: Option<String>,
         version_pin: Option<String>,
+        /// Installed in place of the release lookup, with `version_pin` as its version.
+        given_archive: Option<GivenArchive>,
     },
 }
 

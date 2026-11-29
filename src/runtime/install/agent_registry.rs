@@ -531,6 +531,7 @@ pub fn adapter_spec_from_override(
                     },
                 }),
         },
+        archive: None,
         update: UpdateSet {
             apt: None,
             shell_rerun: override_config.update.shell_rerun,

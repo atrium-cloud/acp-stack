@@ -80,11 +80,20 @@ pub struct AdapterSpec {
     #[serde(default)]
     pub fork_point: Option<ForkPointDialect>,
     pub install: InstallSet,
+    /// Layout of an archive a caller hands over, for an adapter whose install lanes have no
+    /// `github` block. No install or update lane selects it on its own.
+    #[serde(default)]
+    pub archive: Option<GithubInstall>,
     #[serde(default)]
     pub update: UpdateSet,
 }
 
 impl AdapterSpec {
+    /// The layout a caller-supplied archive installs with.
+    pub fn archive_layout(&self) -> Option<&GithubInstall> {
+        self.archive.as_ref().or(self.install.github.as_ref())
+    }
+
     pub(super) fn validate(&self, agent_id: &str) -> Result<()> {
         validate_nonempty(agent_id, "adapter.id", &self.id)?;
         if let Some(sync_id) = &self.sync_id {
@@ -95,6 +104,9 @@ impl AdapterSpec {
         }
         self.install
             .validate(agent_id, "adapter.install", self.github.as_deref())?;
+        if let Some(archive) = &self.archive {
+            archive.validate(agent_id, "adapter.archive")?;
+        }
         if self.update.shell_rerun && self.install.shell.is_none() {
             return Err(StackError::RegistryLoad {
                 reason: format!(

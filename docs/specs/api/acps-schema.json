@@ -129,8 +129,44 @@
               "null"
             ],
             "description": "Absent targets the latest release; a request version wins over `[agent].harness_version`."
+          },
+          "archive": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/request/GivenArchive"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Installs this archive as `version` instead of resolving a release; requires `version`."
           }
         },
+        "additionalProperties": false
+      },
+      "GivenArchive": {
+        "type": "object",
+        "description": "An archive a caller hands over for one component, with the size and sha256 it must have.",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "HTTPS URL fetched without credentials of the runtime's own."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "Hex sha256 of the archive bytes."
+          },
+          "byte_size": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "url",
+          "sha256",
+          "byte_size"
+        ],
         "additionalProperties": false
       },
       "ApplyRequest": {
@@ -3456,13 +3492,19 @@
               },
               "reason": {
                 "type": "string"
+              },
+              "installed": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
               "status",
               "reason"
             ],
-            "description": "We could not derive an upstream version (shell-recipe install, missing\nregistry kind, or upstream API error captured as a fall-through)."
+            "description": "We could not derive an upstream version (shell-recipe install, missing\nregistry kind, or upstream API error captured as a fall-through). `installed` is the\nrecorded version, so a caller that picks its own release still reads it."
           },
           {
             "type": "object",
@@ -4616,7 +4658,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Advertised capability names, currently `network-provider-workload-env`,\n`agent-test-json`, `sandbox-mask-files`,\n`managed-node-runtime`, `sandbox-workload-user`, `sandbox-capability-drop`,\n`sandbox-workload-termination`, `workload-io-identity`,\n`host-exec-trusted-inputs`, `install-workload-reachability`,\n`sandbox-require-network-provider`, `sandbox-off-identity`,\n`workload-io-follow-links`, `sandbox-workload-env`,\n`provider-http-proxy`, `init-provider-check`,\n`managed-secret-environment`, `managed-provider-credential-set`, and\n`agent-update-components`.\nThe list grows over time; an absent or empty list means none are present."
+            "description": "Advertised capability names, currently `network-provider-workload-env`,\n`agent-test-json`, `sandbox-mask-files`,\n`managed-node-runtime`, `sandbox-workload-user`, `sandbox-capability-drop`,\n`sandbox-workload-termination`, `workload-io-identity`,\n`host-exec-trusted-inputs`, `install-workload-reachability`,\n`sandbox-require-network-provider`, `sandbox-off-identity`,\n`workload-io-follow-links`, `sandbox-workload-env`,\n`provider-http-proxy`, `init-provider-check`,\n`managed-secret-environment`, `managed-provider-credential-set`,\n`agent-update-components`, and `agent-update-archives`.\nThe list grows over time; an absent or empty list means none are present."
           }
         },
         "required": [

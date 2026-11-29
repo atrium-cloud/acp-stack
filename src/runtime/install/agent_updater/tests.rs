@@ -611,6 +611,163 @@ aarch64 = "arm64"
     assert_eq!(plan.latest.as_deref(), Some("1.2.3"));
 }
 
+#[test]
+fn a_given_harness_archive_installs_its_bundle_and_records_the_version() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bundle = tar_gz(&[
+        ("pi/pi", b"#!/bin/sh\n", 0o755),
+        ("pi/package.json", b"{}", 0o600),
+    ]);
+    let server = serve_archive(bundle.clone());
+    let archive = archive_body(&server, &bundle);
+
+    let (report, state) = update_pi(
+        home.path(),
+        serde_json::json!({ "harness": { "version": "v1.7.0", "archive": archive } }),
+    );
+
+    assert_eq!(
+        report.steps[0].status,
+        AgentUpdateStepStatus::Updated,
+        "{report:?}"
+    );
+    let release =
+        crate::runtime::install::managed_bundles_dir(home.path()).join("pi/releases/v1.7.0");
+    let link = fs::read_link(home.path().join("bin/pi")).expect("link");
+    assert_eq!(link, release.join("pi/pi"));
+    let mode =
+        |path: std::path::PathBuf| fs::metadata(path).expect("stat").permissions().mode() & 0o777;
+    assert_eq!(mode(release.clone()), 0o755);
+    assert_eq!(mode(release.join("pi/package.json")), 0o644);
+    let rows = state
+        .latest_successful_installer_runs_for_agent("pi")
+        .expect("rows");
+    let row = rows
+        .iter()
+        .find(|row| row.step == "harness")
+        .expect("harness row");
+    assert_eq!(row.method.as_deref(), Some(INSTALLER_METHOD_GITHUB));
+    assert_eq!(row.version.as_deref(), Some("v1.7.0"));
+}
+
+#[test]
+fn a_given_archive_with_the_wrong_sha256_installs_nothing() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bundle = tar_gz(&[("pi/pi", b"#!/bin/sh\n", 0o755)]);
+    let server = serve_archive(bundle.clone());
+    let mut archive = archive_body(&server, &bundle);
+    archive["sha256"] = serde_json::Value::from("0".repeat(64));
+
+    let (report, _state) = update_pi(
+        home.path(),
+        serde_json::json!({ "harness": { "version": "v1.7.0", "archive": archive } }),
+    );
+
+    let step = &report.steps[0];
+    assert_eq!(step.status, AgentUpdateStepStatus::Failed, "{report:?}");
+    let message = step.message.as_deref().unwrap_or_default();
+    assert!(message.contains("failed verification"), "{message}");
+    assert!(!message.contains("presigned-secret"), "{message}");
+    assert!(fs::symlink_metadata(home.path().join("bin/pi")).is_err());
+    assert!(!crate::runtime::install::managed_bundles_dir(home.path()).exists());
+}
+
+#[test]
+fn a_given_adapter_archive_installs_its_single_file() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let bundle = tar_gz(&[("pi-acp", b"#!/bin/sh\n", 0o755)]);
+    let server = serve_archive(bundle.clone());
+    let archive = archive_body(&server, &bundle);
+
+    let (report, state) = update_pi(
+        home.path(),
+        serde_json::json!({ "adapter": { "version": "v0.1.18", "archive": archive } }),
+    );
+
+    assert_eq!(
+        report.steps[0].status,
+        AgentUpdateStepStatus::Updated,
+        "{report:?}"
+    );
+    let adapter = home.path().join("bin/pi-acp");
+    assert!(fs::symlink_metadata(&adapter).expect("adapter").is_file());
+    assert_eq!(fs::read(&adapter).expect("read"), b"#!/bin/sh\n");
+    let rows = state
+        .latest_successful_installer_runs_for_agent("pi")
+        .expect("rows");
+    let row = rows
+        .iter()
+        .find(|row| row.step == "adapter")
+        .expect("adapter row");
+    assert_eq!(row.version.as_deref(), Some("v0.1.18"));
+}
+
+/// Runs an update of the catalog's `pi` Agent, whose harness and adapter both have archive lanes.
+fn update_pi(
+    home: &std::path::Path,
+    components: serde_json::Value,
+) -> (AgentUpdateReport, StateStore) {
+    let workspace = home.join("workspace");
+    fs::create_dir_all(&workspace).expect("workspace");
+    let mut config = fake_config(&workspace);
+    config.agent.id = "pi".to_owned();
+    config.agent.command = "pi-acp".to_owned();
+    let registry = RegistryCatalog::load_embedded().expect("catalog");
+    let state = StateStore::open(home.join("state.sqlite")).expect("state");
+    state.migrate().expect("migrate");
+    let report = update_agent_for_config(
+        &config,
+        registry.lookup_required("pi").expect("pi entry"),
+        &state,
+        &host(home),
+        &home.join("bin"),
+        None,
+        AgentUpdateOptions {
+            components: Some(targets(components)),
+            ..AgentUpdateOptions::default()
+        },
+    )
+    .expect("update");
+    (report, state)
+}
+
+fn serve_archive(bytes: Vec<u8>) -> crate::http_client::test_server::TestServer {
+    let router = axum::Router::new().route(
+        "/archive.tar.gz",
+        axum::routing::get(move || std::future::ready(bytes.clone())),
+    );
+    crate::http_client::test_server::spawn(router)
+}
+
+/// The request's `archive` object, with a query standing in for a presigned signature.
+fn archive_body(
+    server: &crate::http_client::test_server::TestServer,
+    bytes: &[u8],
+) -> serde_json::Value {
+    use sha2::Digest;
+    serde_json::json!({
+        "url": server.url("/archive.tar.gz?X-Amz-Signature=presigned-secret"),
+        "sha256": format!("{:x}", sha2::Sha256::digest(bytes)),
+        "byte_size": bytes.len(),
+    })
+}
+
+fn tar_gz(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut builder = tar::Builder::new(encoder);
+    for (path, payload, mode) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(*mode);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, path, *payload)
+            .expect("tar entry");
+    }
+    let encoder = builder.into_inner().expect("tar");
+    encoder.finish().expect("gzip")
+}
+
 fn targets(value: serde_json::Value) -> AgentUpdateComponents {
     serde_json::from_value(value).expect("update targets")
 }
@@ -1047,6 +1204,8 @@ fn harness_update_component<'a>(
         shell_rerun: harness.update.shell_rerun,
         github_url: entry.github.as_deref(),
         version_pin: agent.harness_version.as_deref(),
+        archive_layout: harness.install.github.as_ref(),
+        archive: None,
     }
 }
 

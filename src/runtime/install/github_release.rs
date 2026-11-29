@@ -32,6 +32,17 @@ const BUNDLE_RELEASES_DIR_NAME: &str = "releases";
 const BUNDLE_STAGING_PREFIX: &str = ".staging-";
 const BUNDLE_UNPACK_DIR_NAME: &str = "unpacked";
 const BUNDLE_REPLACED_DIR_NAME: &str = "replaced";
+/// Bundle modes: open to every user because the Agent can run as a separate workload user.
+const BUNDLE_DIR_MODE: u32 = 0o755;
+const BUNDLE_EXECUTABLE_MODE: u32 = 0o755;
+const BUNDLE_FILE_MODE: u32 = 0o644;
+const SHA256_HEX_LEN: usize = 64;
+/// Unit tests serve caller archives from a loopback HTTP fixture.
+const GIVEN_ARCHIVE_SCHEMES: &[&str] = if cfg!(test) {
+    &["https", "http"]
+} else {
+    &["https"]
+};
 
 fn github_api_base() -> String {
     if let Some(value) = fixture_string(GITHUB_API_BASE_ENV) {
@@ -56,6 +67,60 @@ pub struct GithubReleaseInstall<'a> {
     pub bundle_binary_path: Option<&'a str>,
     pub binary_name: &'a str,
     pub checksums_asset: Option<&'a str>,
+}
+
+/// An archive a caller hands over for one component, with the size and sha256 it must have.
+#[derive(Clone, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GivenArchive {
+    /// HTTPS URL fetched without credentials of the runtime's own.
+    pub url: String,
+    /// Hex sha256 of the archive bytes.
+    pub sha256: String,
+    pub byte_size: u64,
+}
+
+impl GivenArchive {
+    /// The only part of the URL logs and errors carry: a presigned query embeds credentials.
+    pub fn host(&self) -> String {
+        reqwest::Url::parse(&self.url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    pub fn validate(&self, component: &str) -> Result<()> {
+        let invalid = |field: &'static str, reason: &str| StackError::InvalidParam {
+            field,
+            reason: format!("{component}: {reason}"),
+        };
+        let url_ok = reqwest::Url::parse(&self.url).is_ok_and(|url| {
+            GIVEN_ARCHIVE_SCHEMES.contains(&url.scheme()) && url.host_str().is_some()
+        });
+        if !url_ok {
+            return Err(invalid("archive.url", "must be an https URL with a host"));
+        }
+        if self.sha256.len() != SHA256_HEX_LEN
+            || !self.sha256.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err(invalid("archive.sha256", "must be 64 hex characters"));
+        }
+        if self.byte_size == 0 {
+            return Err(invalid("archive.byte_size", "must be positive"));
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Debug for GivenArchive {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GivenArchive")
+            .field("host", &self.host())
+            .field("sha256", &self.sha256)
+            .field("byte_size", &self.byte_size)
+            .finish()
+    }
 }
 
 /// Outcome of one github_release install; `log` is newline-separated so it persists directly into
@@ -145,6 +210,102 @@ pub fn install(
         log.line(format!("verified sha256 against `{checksums_name}`"));
     }
 
+    let binary_path = place_asset(
+        &spec,
+        &asset_bytes,
+        &release.tag_name,
+        dest_dir,
+        home,
+        &mut log,
+    )?;
+    Ok(GithubReleaseOutcome {
+        binary_path,
+        log: log.into_string(),
+        asset_name: asset.name,
+        release_tag: release.tag_name,
+    })
+}
+
+/// Install an archive a caller hands over, skipping the release lookup: the caller names the
+/// version and vouches for the bytes by sha256 and size. `spec.repo` labels errors only.
+pub fn install_given_archive(
+    spec: GithubReleaseInstall<'_>,
+    archive: &GivenArchive,
+    version: &str,
+    dest_dir: &Path,
+    home: &Path,
+) -> Result<GithubReleaseOutcome> {
+    let mut log = LogBuf::new();
+    let host = archive.host();
+    let bytes = download_given_archive(archive, &host)?;
+    log.line(format!(
+        "downloaded and verified {} bytes from {host}",
+        bytes.len()
+    ));
+    let binary_path = place_asset(&spec, &bytes, version, dest_dir, home, &mut log)?;
+    Ok(GithubReleaseOutcome {
+        binary_path,
+        log: log.into_string(),
+        asset_name: host,
+        release_tag: version.to_owned(),
+    })
+}
+
+/// Fetch with no runtime credentials, bounded by the declared size, and verified before any
+/// filesystem write. Errors carry the host alone because a presigned URL embeds credentials.
+fn download_given_archive(archive: &GivenArchive, host: &str) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let fetch_failed = |reason: String| StackError::AgentArchiveFetch {
+        host: host.to_owned(),
+        reason,
+    };
+    let rejected = |reason: String| StackError::AgentArchiveRejected {
+        host: host.to_owned(),
+        reason,
+    };
+    let response = build_client(host)?
+        .get(&archive.url)
+        .send()
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|source| fetch_failed(crate::error::report(&source.without_url())))?;
+    if let Some(length) = response.content_length()
+        && length != archive.byte_size
+    {
+        return Err(rejected(format!(
+            "the server announced {length} bytes, expected {}",
+            archive.byte_size
+        )));
+    }
+    let mut bytes = Vec::new();
+    response
+        .take(archive.byte_size.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|source| fetch_failed(format!("reading the body failed: {}", source.kind())))?;
+    if bytes.len() as u64 != archive.byte_size {
+        return Err(rejected(format!(
+            "the body is not the expected {} bytes",
+            archive.byte_size
+        )));
+    }
+    let actual = format!("{:x}", Sha256::digest(&bytes));
+    if !actual.eq_ignore_ascii_case(&archive.sha256) {
+        return Err(rejected(format!(
+            "sha256 {actual} does not match the expected {}",
+            archive.sha256
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Place verified archive bytes the way `spec` lays them out, returning the binary's path.
+fn place_asset(
+    spec: &GithubReleaseInstall<'_>,
+    asset_bytes: &[u8],
+    release_tag: &str,
+    dest_dir: &Path,
+    home: &Path,
+    log: &mut LogBuf,
+) -> Result<PathBuf> {
     fs::create_dir_all(dest_dir).map_err(|source| StackError::GithubReleaseArchiveExtract {
         repo: spec.repo.to_owned(),
         reason: format!(
@@ -157,10 +318,10 @@ pub fn install(
 
     if let Some(bundle_binary_path) = spec.bundle_binary_path {
         let target = install_bundle(&BundleInstall {
-            bytes: &asset_bytes,
+            bytes: asset_bytes,
             root: &managed_bundles_dir(home).join(spec.binary_name),
             bundle_binary_path,
-            release_tag: &release.tag_name,
+            release_tag,
             link: &binary_path,
             repo: spec.repo,
         })?;
@@ -175,12 +336,12 @@ pub fn install(
         remove_symlink(&binary_path, spec.repo)?;
         match spec.archive {
             ArchiveKind::None => {
-                write_binary(&binary_path, &asset_bytes, spec.repo)?;
+                write_binary(&binary_path, asset_bytes, spec.repo)?;
                 log.line(format!("wrote raw binary to {}", binary_path.display()));
             }
             ArchiveKind::TarGz => {
                 extract_tar_gz(
-                    &asset_bytes,
+                    asset_bytes,
                     dest_dir,
                     archive_binary_name,
                     spec.binary_name,
@@ -193,7 +354,7 @@ pub fn install(
             }
             ArchiveKind::Zip => {
                 extract_zip(
-                    &asset_bytes,
+                    asset_bytes,
                     dest_dir,
                     archive_binary_name,
                     spec.binary_name,
@@ -207,13 +368,7 @@ pub fn install(
         }
         set_executable(&binary_path, spec.repo)?;
     }
-
-    Ok(GithubReleaseOutcome {
-        binary_path,
-        log: log.into_string(),
-        asset_name: asset.name,
-        release_tag: release.tag_name,
-    })
+    Ok(binary_path)
 }
 
 /// Shared blocking-HTTP client factory for every GitHub Releases caller; `repo` only labels the
@@ -679,6 +834,8 @@ fn install_bundle(bundle: &BundleInstall<'_>) -> Result<PathBuf> {
     tar::Archive::new(flate2::read::GzDecoder::new(bundle.bytes))
         .unpack(&unpacked)
         .map_err(|source| extract_failed(format!("failed to unpack tar bundle: {source}")))?;
+    open_bundle_modes(&unpacked)
+        .map_err(|source| extract_failed(format!("failed to set the bundle's modes: {source}")))?;
     let staged_binary = unpacked.join(bundle.bundle_binary_path);
     // An archive symlink standing in for a parent directory could resolve the path outside the
     // bundle, so the real location must stay under the unpack dir.
@@ -742,6 +899,35 @@ fn is_single_normal_component(value: &str) -> bool {
         (components.next(), components.next()),
         (Some(Component::Normal(_)), None)
     )
+}
+
+/// Archives can carry owner-only modes and implied directories take the umask, so the unpacked
+/// tree is normalized. Symlinks are skipped: their targets may lie outside the bundle.
+#[cfg(unix)]
+fn open_bundle_modes(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = fs::symlink_metadata(path)?;
+    let mode = if metadata.is_dir() {
+        BUNDLE_DIR_MODE
+    } else if metadata.is_file() && metadata.permissions().mode() & 0o111 != 0 {
+        BUNDLE_EXECUTABLE_MODE
+    } else if metadata.is_file() {
+        BUNDLE_FILE_MODE
+    } else {
+        return Ok(());
+    };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    if metadata.is_dir() {
+        for entry in fs::read_dir(path)? {
+            open_bundle_modes(&entry?.path())?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn open_bundle_modes(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]

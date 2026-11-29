@@ -21,8 +21,13 @@ pub enum AgentVersionStatus {
     /// Both versions are known and they differ, so the operator should re-run install.
     Stale { installed: String, latest: String },
     /// We could not derive an upstream version (shell-recipe install, missing
-    /// registry kind, or upstream API error captured as a fall-through).
-    Unknown { reason: String },
+    /// registry kind, or upstream API error captured as a fall-through). `installed` is the
+    /// recorded version, so a caller that picks its own release still reads it.
+    Unknown {
+        reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        installed: Option<String>,
+    },
     /// No successful installer row for this step yet.
     NotInstalled,
 }
@@ -111,6 +116,7 @@ pub fn compare_versions(installed: &str, latest: Option<&str>) -> AgentVersionSt
             reason: format!(
                 "no machine-checkable upstream for this step (installed `{installed}`); run `acps installer history` for the full row"
             ),
+            installed: Some(installed.to_owned()),
         },
         Some(latest) => {
             if normalize_version(installed) == normalize_version(latest) {
@@ -157,6 +163,7 @@ pub fn build_agent_check_report(
                     STEP_ADAPTER.to_owned(),
                     AgentVersionStatus::Unknown {
                         reason: format!("invalid [agent.adapter_override]: {err}"),
+                        installed: None,
                     },
                 )];
             }
@@ -177,6 +184,7 @@ pub fn build_agent_check_report(
                         step.to_owned(),
                         AgentVersionStatus::Unknown {
                             reason: format!("upstream lookup failed: {err}"),
+                            installed: row.version.clone(),
                         },
                     ));
                     continue;
@@ -192,6 +200,7 @@ pub fn build_agent_check_report(
                     "no machine-checkable upstream for this step; run `acps installer history` for the full row"
                         .to_owned()
                 },
+                installed: None,
             },
         };
         out.push((step.to_owned(), status));

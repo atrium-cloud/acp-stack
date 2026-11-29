@@ -67,6 +67,9 @@ pub(super) fn error_code(err: &StackError) -> Option<&'static str> {
         GithubReleaseAssetAmbiguous { .. } => "agent.github_release_asset_ambiguous",
         GithubReleaseArchiveExtract { .. } => "agent.github_release_archive_extract_failed",
         GithubReleaseChecksumMismatch { .. } => "agent.github_release_checksum_mismatch",
+        AgentArchiveUnsupported { .. } => "agent.archive_unsupported",
+        AgentArchiveFetch { .. } => "agent.archive_fetch_failed",
+        AgentArchiveRejected { .. } => "agent.archive_rejected",
         StackUpdateBinarySwap { .. } => "stack.update_binary_swap_failed",
         UnsupportedHostArch { .. } => "agent.unsupported_host_arch",
         AgentSha256Mismatch { .. } => "agent.sha256_mismatch",
@@ -200,6 +203,9 @@ pub(super) fn public_message(err: &StackError) -> Option<String> {
         } => format!(
             "release asset `{asset}` from {repo} failed sha256 verification: expected {expected}, got {actual}"
         ),
+        AgentArchiveUnsupported { .. }
+        | AgentArchiveFetch { .. }
+        | AgentArchiveRejected { .. } => err.to_string(),
         // Deliberately omits the path and OS error: local install-dir layout
         // should not leave the host over the API.
         StackUpdateBinarySwap { rollback_errors, .. } => if rollback_errors.is_empty() {
@@ -225,7 +231,7 @@ pub(super) fn http_status(err: &StackError) -> Option<StatusCode> {
         AgentNotConfigured => StatusCode::BAD_REQUEST,
         AgentPlaceholderConfigured => StatusCode::BAD_REQUEST,
         AgentUnsupported { .. } => StatusCode::BAD_REQUEST,
-        AgentVersionUnsupported { .. } => StatusCode::BAD_REQUEST,
+        AgentVersionUnsupported { .. } | AgentArchiveUnsupported { .. } => StatusCode::BAD_REQUEST,
         InitStarterConfigOnly { .. } => StatusCode::BAD_REQUEST,
         AgentCheckStale => StatusCode::CONFLICT,
         SkillInstallInvalidSource { .. }
@@ -258,6 +264,8 @@ pub(super) fn http_status(err: &StackError) -> Option<StatusCode> {
         | GithubReleaseAssetAmbiguous { .. }
         | GithubReleaseArchiveExtract { .. }
         | GithubReleaseChecksumMismatch { .. }
+        | AgentArchiveFetch { .. }
+        | AgentArchiveRejected { .. }
         | StackUpdateBinarySwap { .. }
         | UnsupportedHostArch { .. }
         | AgentSha256Mismatch { .. } => StatusCode::INTERNAL_SERVER_ERROR,

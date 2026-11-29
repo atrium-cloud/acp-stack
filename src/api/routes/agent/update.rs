@@ -37,6 +37,9 @@ pub(crate) async fn agent_update_handler(
     // begin and finish would leave the supervisor stuck in `Updating`.
     let home = state.runtime_paths.home.clone();
     let state_path = state.runtime_paths.state_path.clone();
+    if let Some(targets) = &request.components {
+        targets.validate()?;
+    }
     // A selection with no step for this agent is a no-op that leaves it running.
     if let Some(targets) = &request.components
         && !selects_any_step(&home, &config.agent, targets)?

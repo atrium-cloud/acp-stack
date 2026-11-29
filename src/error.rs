@@ -718,6 +718,19 @@ pub enum StackError {
         actual: String,
     },
 
+    #[error("agent `{agent_id}` {step} has no archive install lane for a given archive")]
+    AgentArchiveUnsupported {
+        agent_id: String,
+        step: &'static str,
+    },
+
+    /// `host` alone names the source: a presigned archive URL embeds credentials.
+    #[error("failed to download the agent archive from {host}: {reason}")]
+    AgentArchiveFetch { host: String, reason: String },
+
+    #[error("agent archive from {host} failed verification: {reason}")]
+    AgentArchiveRejected { host: String, reason: String },
+
     #[error(
         "failed to replace {path} during stack update binary swap: {source}{}",
         stack_update_rollback_suffix(rollback_errors)

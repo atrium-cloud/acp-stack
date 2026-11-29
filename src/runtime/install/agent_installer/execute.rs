@@ -432,6 +432,54 @@ pub(crate) fn install_one_with_fallback(
     }
 }
 
+/// Install one field from a caller-supplied archive laid out as `layout`, recording `version`.
+/// It has no fallback: a refused archive never drops into the catalog's own recipes.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn install_given_archive(
+    agent_id: &str,
+    field: &str,
+    step_label: &'static str,
+    layout: &GithubInstall,
+    github_url: Option<&str>,
+    archive: &GivenArchive,
+    version: &str,
+    host: &HostExec,
+    dest_dir: &Path,
+    pin_declared: bool,
+    progress: Option<&InstallProgress<'_>>,
+) -> FallbackChain {
+    let spec = match step_runners::resolve_github_install(
+        agent_id,
+        field,
+        github_url,
+        layout,
+        Some(version),
+        Some(archive),
+    ) {
+        Ok(spec) => spec,
+        Err(err) => {
+            return FallbackChain {
+                rows: vec![InstallerRowDraft::config_error(step_label)],
+                terminal_error: Some(err),
+            };
+        }
+    };
+    let step = run_guarded_install_step(step_label, INSTALL_METHOD_GITHUB, progress, || {
+        run_install_step(
+            step_label,
+            spec,
+            &HashMap::new(),
+            host,
+            dest_dir,
+            pin_declared,
+        )
+    });
+    FallbackChain {
+        rows: vec![step.row],
+        terminal_error: step.outcome.err(),
+    }
+}
+
 /// Run one resolved step behind a panic guard: the guard finalizes the `running` row as `error` before resuming the unwind, or the row reads as in-flight forever.
 pub(super) fn run_guarded_install_step(
     step_label: &'static str,

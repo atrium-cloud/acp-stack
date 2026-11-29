@@ -22,32 +22,12 @@ use crate::state::StateStore;
 use super::registry_apply::is_custom_agent;
 use super::{ExistingAgentArg, InitArgs};
 
+pub(super) use crate::runtime::install::agent_updater::validate_agent_version_value;
+
 // CONSTANTS: agent CLI version pins.
-/// Longest accepted agent CLI version; release tags and npm versions are far shorter.
-const MAX_AGENT_VERSION_BYTES: usize = 128;
 /// `AgentVersionUnsupported` reason for an agent installed by its own `[agent.install]` recipe.
 const CUSTOM_AGENT_VERSION_REASON: &str =
     "a custom agent installs through its own shell recipe, which takes no version";
-
-/// Check a version's shape before it reaches a release URL or an npm spec: letters, digits,
-/// `.`, `_`, `+`, and `-`, starting with a letter or digit.
-pub(super) fn validate_agent_version_value(field: &'static str, version: &str) -> Result<()> {
-    let well_formed = !version.is_empty()
-        && version.len() <= MAX_AGENT_VERSION_BYTES
-        && version.starts_with(|character: char| character.is_ascii_alphanumeric())
-        && version.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '+' | '-')
-        });
-    if well_formed {
-        return Ok(());
-    }
-    Err(StackError::InvalidParam {
-        field,
-        reason: format!(
-            "must be a release tag or package version of at most {MAX_AGENT_VERSION_BYTES} letters, digits, `.`, `_`, `+`, or `-`"
-        ),
-    })
-}
 
 /// Reject `--agent-version`/`--existing-agent` combinations no install can honor, before any
 /// step runs. An interactive run asks for a version `replace-version` is missing instead.

@@ -357,10 +357,11 @@ The API withholds secret values from every response. Auth keys live outside the 
 ### `POST /v1/agent/update`
 
 - Tier: `admin`
-- Request: optional `{ "force": bool, "components": { "harness": { "version": string? }, "adapter": { "version": string? } } }`; every key is optional.
+- Request: optional `{ "force": bool, "components": { "harness": { "version": string?, "archive": { "url", "sha256", "byte_size" }? }, "adapter": { ... } } }`; every key is optional.
     - `force` (default `false`) reinstalls even when the resolved target version matches the installed one.
     - Absent `components` updates every component to its latest release. Present `components` updates only the named components, each to its `version`, else to its latest release. `harness` is the agent CLI: the `install` step of a native agent and the `harness` step of an adapter agent. A named component the agent has no step for is a no-op; a selection with no step at all returns zero steps and leaves a running agent up.
     - A `version` takes precedence over `[agent].harness_version` and resolves on the github and npm lanes as the pin does. A `version` requested for a component without either lane reports its step `failed`, with a `message` naming the install method.
+    - An `archive` installs that HTTPS archive as `version`, which it requires, in place of a release lookup: downloaded without credentials, refused unless it is exactly `byte_size` bytes with hex `sha256`, and laid out by the component's catalog archive lane with no fallback to another lane. The step records method `github` and `installed` as `version`. A component whose catalog entry has no archive lane returns `400` `agent.archive_unsupported`.
 - Response: the updater report `{ "agent_id", "updated", "skipped", "reason"?, "skip_code"?, "steps": [{ "step", "status", "method"?, "installed"?, "latest"?, "message"? }] }`.
     - A skipped report carries `skip_code` beside the prose `reason`: `agent_busy` when the agent stayed up, `not_managed` for a non-registry agent.
     - Step `status` is `updated`, `up_to_date`, `skipped`, or `failed`.
@@ -1249,7 +1250,7 @@ A `running` row is reconciled to `failed` with `error.code = "deps.apply_abandon
 ```json
 {
   "version": "0.1.9",
-  "features": ["network-provider-workload-env", "agent-test-json", "sandbox-mask-files", "managed-node-runtime", "sandbox-workload-user", "sandbox-capability-drop", "sandbox-workload-termination", "workload-io-identity", "host-exec-trusted-inputs", "install-workload-reachability", "sandbox-require-network-provider", "sandbox-off-identity", "workload-io-follow-links", "sandbox-workload-env", "provider-http-proxy", "init-provider-check", "managed-secret-environment", "managed-provider-credential-set", "agent-update-components"]
+  "features": ["network-provider-workload-env", "agent-test-json", "sandbox-mask-files", "managed-node-runtime", "sandbox-workload-user", "sandbox-capability-drop", "sandbox-workload-termination", "workload-io-identity", "host-exec-trusted-inputs", "install-workload-reachability", "sandbox-require-network-provider", "sandbox-off-identity", "workload-io-follow-links", "sandbox-workload-env", "provider-http-proxy", "init-provider-check", "managed-secret-environment", "managed-provider-credential-set", "agent-update-components", "agent-update-archives"]
 }
 ```
 
@@ -1275,6 +1276,7 @@ A `running` row is reconciled to `failed` with `error.code = "deps.apply_abandon
     - `managed-secret-environment` covers the `secret-environment` managed-state capability and its entries reaching the agent, ACP terminals, and mediated commands (see [extensions.md](../extensions.md#capability-secret-environment))
     - `managed-provider-credential-set` covers the `provider-credential-set` managed-state kind, the active provider set it writes, and its `agent_environment` answer (see [extensions.md](../extensions.md#kind-provider-credential-set))
     - `agent-update-components` covers `components` on the `POST /v1/agent/update` body and `features` on the `GET /v1/agent/update/status` body
+    - `agent-update-archives` covers `archive` on each `components` entry of the `POST /v1/agent/update` body
 
 ### `GET /v1/status/agent`
 

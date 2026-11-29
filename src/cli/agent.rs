@@ -798,9 +798,25 @@ mod tests {
         let report = build_agent_check_report(&entry, &check_agent("test-agent"), &rows, &resolver);
         assert!(matches!(
             &report[0],
-            (step, AgentCheckStatus::Unknown { reason }) if step == "install"
+            (step, AgentCheckStatus::Unknown { reason, .. }) if step == "install"
                 && reason.contains("no machine-checkable upstream")
         ));
+    }
+
+    #[test]
+    fn a_failed_upstream_lookup_still_reports_the_installed_version() {
+        let entry = embedded_entry("pi");
+        let mut harness = installer_row("harness", Some("v1.7.0"));
+        harness.method = Some(crate::state::INSTALLER_METHOD_GITHUB.to_owned());
+        let report = build_agent_check_report(
+            &entry,
+            &check_agent("test-agent"),
+            &[harness],
+            &MockResolver::new(),
+        );
+        let harness = serde_json::to_value(&report[0].1).expect("serialize");
+        assert_eq!(harness["status"], "unknown", "{harness}");
+        assert_eq!(harness["installed"], "v1.7.0", "{harness}");
     }
 
     #[test]
@@ -816,7 +832,7 @@ mod tests {
         let report = build_agent_check_report(&entry, &check_agent("test-agent"), &rows, &resolver);
         assert!(matches!(
             &report[1],
-            (step, AgentCheckStatus::Unknown { reason }) if step == "adapter"
+            (step, AgentCheckStatus::Unknown { reason, .. }) if step == "adapter"
                 && reason.contains("installed version was not recorded")
         ));
         assert!(!agent_check_has_failure(&report));

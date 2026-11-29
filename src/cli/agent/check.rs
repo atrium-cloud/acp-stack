@@ -87,7 +87,7 @@ pub(super) fn run_agent_check(output: OutputFormat) -> Result<()> {
                 AgentCheckStatus::Stale { installed, latest } => {
                     println!("{step}: stale (installed {installed}, latest {latest})");
                 }
-                AgentCheckStatus::Unknown { reason } => {
+                AgentCheckStatus::Unknown { reason, .. } => {
                     println!("{step}: unknown ({reason})");
                 }
                 AgentCheckStatus::NotInstalled => {

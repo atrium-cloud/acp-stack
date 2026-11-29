@@ -9,6 +9,7 @@ use crate::error::{Result, StackError};
 use crate::runtime::install::agent_registry::{
     GithubInstall, InstallSet, VERSION_PIN_BLOCKER_SCRIPT_ONLY, github_repo_from_url,
 };
+use crate::runtime::install::github_release::GivenArchive;
 use crate::runtime::install::github_release::{self, GithubReleaseInstall};
 use crate::runtime::process_runner::{
     CaptureOutcome, HostExec, join_reader_bounded, kill_process_group, resolved_python_interpreter,
@@ -43,7 +44,14 @@ pub(super) fn select_install_path(
 ) -> Result<ResolvedInstallSpec> {
     if let Some(version) = version_pin {
         if let Some(github) = &install.github {
-            return resolve_github_install(agent_id, field, github_url, github, Some(version));
+            return resolve_github_install(
+                agent_id,
+                field,
+                github_url,
+                github,
+                Some(version),
+                None,
+            );
         }
         if let Some(npm) = &install.npm {
             let version = npm_version_for_pin(version);
@@ -82,7 +90,7 @@ pub(super) fn select_install_path(
         });
     }
     if let Some(github) = &install.github {
-        return resolve_github_install(agent_id, field, github_url, github, None);
+        return resolve_github_install(agent_id, field, github_url, github, None, None);
     }
 
     Err(StackError::RegistryLoad {
@@ -105,6 +113,7 @@ pub(super) fn resolve_github_install(
     github_url: Option<&str>,
     github: &GithubInstall,
     version_pin: Option<&str>,
+    given_archive: Option<&GivenArchive>,
 ) -> Result<ResolvedInstallSpec> {
     let github_url = github_url.ok_or_else(|| StackError::RegistryLoad {
         reason: format!("agent `{agent_id}` {field}.github requires github URL"),
@@ -144,6 +153,7 @@ pub(super) fn resolve_github_install(
         binary_name: github.binary_name.clone(),
         checksums_asset: github.checksums_asset.clone(),
         version_pin: version_pin.map(str::to_owned),
+        given_archive: given_archive.cloned(),
     })
 }
 
@@ -222,6 +232,7 @@ pub(super) fn run_install_step(
             binary_name,
             checksums_asset,
             version_pin,
+            given_archive,
         } => {
             let install = GithubReleaseInstall {
                 repo: &repo,
@@ -232,12 +243,28 @@ pub(super) fn run_install_step(
                 binary_name: &binary_name,
                 checksums_asset: checksums_asset.as_deref(),
             };
+            let result = match (&given_archive, version_pin.as_deref()) {
+                (Some(given), Some(version)) => github_release::install_given_archive(
+                    install,
+                    given,
+                    version,
+                    dest_dir,
+                    host.home(),
+                ),
+                (Some(_), None) => Err(StackError::InvalidParam {
+                    field: "version",
+                    reason: "a given archive requires a version".to_owned(),
+                }),
+                (None, version) => {
+                    github_release::install(install, version, dest_dir, host.home(), agent_env)
+                }
+            };
             github_release_step(
                 step_label,
                 started_at,
-                install,
+                &dest_dir.join(&binary_name),
+                result,
                 version_pin.as_deref(),
-                agent_env,
                 host,
                 dest_dir,
                 pin_declared,
@@ -368,15 +395,13 @@ pub(super) fn shell_step_with_creates(
 pub(super) fn github_release_step(
     step_label: &'static str,
     started_at: String,
-    install: GithubReleaseInstall<'_>,
+    binary_path: &Path,
+    result: Result<github_release::GithubReleaseOutcome>,
     version_pin: Option<&str>,
-    agent_env: &HashMap<String, String>,
     host: &HostExec,
     dest_dir: &Path,
     pin_declared: bool,
 ) -> StepResult {
-    let binary_path = dest_dir.join(install.binary_name);
-    let result = github_release::install(install, version_pin, dest_dir, host.home(), agent_env);
     let finished_at = current_timestamp();
     match result {
         Ok(outcome) => {
@@ -386,11 +411,11 @@ pub(super) fn github_release_step(
             // declared, which only `final_verification` checks, so that lane
             // stays header-only.
             let gate = if pin_declared {
-                verify_executable_header(&binary_path)
+                verify_executable_header(binary_path)
             } else {
-                verify_binary_spawns(&binary_path, host, &[dest_dir])
+                verify_binary_spawns(binary_path, host, &[dest_dir])
             }
-            .and_then(|()| InstalledArtifact::of(&binary_path));
+            .and_then(|()| InstalledArtifact::of(binary_path));
             let mut row = InstallerRowDraft {
                 started_at,
                 finished_at: Some(finished_at),

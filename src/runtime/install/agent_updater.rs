@@ -8,17 +8,18 @@ use crate::config::{AgentConfig, Config};
 use crate::error::{Result, StackError};
 
 use crate::runtime::install::agent_installer::{
-    INSTALL_METHOD_APT, INSTALL_METHOD_NATIVE, InstallProgress, InstalledArtifact,
+    FallbackChain, INSTALL_METHOD_APT, INSTALL_METHOD_NATIVE, InstallProgress, InstalledArtifact,
     ReconnectingInstallerSink, STEP_ADAPTER, STEP_HARNESS, STEP_INSTALL, begin_tracked_step,
-    finalize_tracked_step, install_one_with_fallback, npm_version_for_pin,
+    finalize_tracked_step, install_given_archive, install_one_with_fallback, npm_version_for_pin,
     persist_untracked_installer_row, probe_binary_version, resolve_creates,
     verify_workload_reachable,
 };
 use crate::runtime::install::agent_registry::{
-    AdapterSpec, AptUpdate, HarnessSpec, InstallSet, RegistryEntry, RegistryKind,
+    AdapterSpec, AptUpdate, GithubInstall, HarnessSpec, InstallSet, RegistryEntry, RegistryKind,
     github_repo_from_url,
 };
 use crate::runtime::install::agent_version_check::normalize_version;
+use crate::runtime::install::github_release::GivenArchive;
 use crate::runtime::process_runner::{
     CaptureOutcome, HostExec, join_reader_bounded, kill_process_group, run_captured,
 };
@@ -34,6 +35,8 @@ const HELP_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const NATIVE_UPDATE_COMMANDS: &[&str] = &["update", "upgrade"];
 const PROBE_FAILURE_OUTPUT_TAIL_BYTES: usize = 200;
 const HELP_PROBE_RETRY_DELAY: Duration = Duration::from_millis(200);
+/// Longest accepted agent CLI version; release tags and npm versions are far shorter.
+const MAX_AGENT_VERSION_BYTES: usize = 128;
 
 /// Skip reason recorded when an update is requested for a non-registry
 /// (escape-hatch) agent. The updater resolves and reinstalls from registry
@@ -76,9 +79,51 @@ pub struct AgentUpdateComponents {
 pub struct AgentUpdateTarget {
     /// Absent targets the latest release; a request version wins over `[agent].harness_version`.
     pub version: Option<String>,
+    /// Installs this archive as `version` instead of resolving a release; requires `version`.
+    pub archive: Option<GivenArchive>,
+}
+
+/// Check a version's shape before it reaches a release URL, an npm spec, or a directory name:
+/// letters, digits, `.`, `_`, `+`, and `-`, starting with a letter or digit.
+pub fn validate_agent_version_value(field: &'static str, version: &str) -> Result<()> {
+    let well_formed = !version.is_empty()
+        && version.len() <= MAX_AGENT_VERSION_BYTES
+        && version.starts_with(|character: char| character.is_ascii_alphanumeric())
+        && version.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '+' | '-')
+        });
+    if well_formed {
+        return Ok(());
+    }
+    Err(StackError::InvalidParam {
+        field,
+        reason: format!(
+            "must be a release tag or package version of at most {MAX_AGENT_VERSION_BYTES} letters, digits, `.`, `_`, `+`, or `-`"
+        ),
+    })
 }
 
 impl AgentUpdateComponents {
+    /// Refuse a malformed archive request before anything is stopped or installed.
+    pub fn validate(&self) -> Result<()> {
+        for (component, target) in [(STEP_HARNESS, &self.harness), (STEP_ADAPTER, &self.adapter)] {
+            let Some(AgentUpdateTarget {
+                version,
+                archive: Some(archive),
+            }) = target
+            else {
+                continue;
+            };
+            let version = version.as_deref().ok_or_else(|| StackError::InvalidParam {
+                field: "version",
+                reason: format!("{component}: an archive requires a version"),
+            })?;
+            validate_agent_version_value("version", version)?;
+            archive.validate(component)?;
+        }
+        Ok(())
+    }
+
     fn target(&self, step: &str) -> Option<&AgentUpdateTarget> {
         if step == STEP_ADAPTER {
             self.adapter.as_ref()
@@ -276,6 +321,7 @@ pub fn update_agent_for_config(
         let requested_version =
             targets.and_then(|targets| targets.target(component.step)?.version.as_deref());
         if let Some(version) = requested_version
+            && component.archive.is_none()
             && component.install.version_pin_blocker().is_some()
         {
             let method = component
@@ -375,7 +421,9 @@ fn update_component(
         operation: INSTALLER_OPERATION_UPDATE,
         log_base: context.log_base,
     };
-    let mut rows = match plan.kind {
+    // The update path has no `expected_sha256` verification step, so the step-level spawn probe
+    // MUST keep running here (`pin_declared` false).
+    let chain = match plan.kind {
         UpdatePlanKind::InstallSet => {
             // A shell recipe cannot honor a pin.
             let version_pin = if plan.method == INSTALLER_METHOD_SHELL {
@@ -383,7 +431,7 @@ fn update_component(
             } else {
                 plan.latest.as_deref()
             };
-            let chain = install_one_with_fallback(
+            install_one_with_fallback(
                 &agent.id,
                 component.field,
                 component.step,
@@ -393,38 +441,58 @@ fn update_component(
                 &HashMap::new(),
                 context.host,
                 context.dest_dir,
-                // The update path has no `expected_sha256` verification step, so
-                // the step-level spawn probe MUST keep running here.
                 false,
                 Some(&progress),
-            );
-            if let Some(err) = chain.terminal_error {
-                let mut rows = chain.rows;
-                persist_update_rows(&mut rows, agent, context.state, context.log_base)?;
-                return Ok(AgentUpdateStepReport {
-                    step: component.step.to_owned(),
-                    status: AgentUpdateStepStatus::Failed,
-                    method: Some(plan.method.to_owned()),
-                    installed,
-                    latest: plan.latest,
-                    message: Some(err.to_string()),
-                });
-            }
-            chain.rows
+            )
         }
-        UpdatePlanKind::Apt(apt) => vec![run_tracked_update_step(
-            &progress,
+        UpdatePlanKind::GivenArchive {
+            layout,
+            archive,
+            version,
+        } => install_given_archive(
+            &agent.id,
+            component.field,
             component.step,
-            INSTALL_METHOD_APT,
-            || run_apt_update_step(component.step, apt, context.host, context.dest_dir),
-        )],
-        UpdatePlanKind::Native { command } => vec![run_tracked_update_step(
-            &progress,
-            component.step,
-            INSTALL_METHOD_NATIVE,
-            || run_native_update_step(component.step, &command, context.host, context.dest_dir),
-        )],
+            &layout,
+            component.github_url,
+            &archive,
+            &version,
+            context.host,
+            context.dest_dir,
+            false,
+            Some(&progress),
+        ),
+        UpdatePlanKind::Apt(apt) => FallbackChain {
+            rows: vec![run_tracked_update_step(
+                &progress,
+                component.step,
+                INSTALL_METHOD_APT,
+                || run_apt_update_step(component.step, apt, context.host, context.dest_dir),
+            )],
+            terminal_error: None,
+        },
+        UpdatePlanKind::Native { command } => FallbackChain {
+            rows: vec![run_tracked_update_step(
+                &progress,
+                component.step,
+                INSTALL_METHOD_NATIVE,
+                || run_native_update_step(component.step, &command, context.host, context.dest_dir),
+            )],
+            terminal_error: None,
+        },
     };
+    let mut rows = chain.rows;
+    if let Some(err) = chain.terminal_error {
+        persist_update_rows(&mut rows, agent, context.state, context.log_base)?;
+        return Ok(AgentUpdateStepReport {
+            step: component.step.to_owned(),
+            status: AgentUpdateStepStatus::Failed,
+            method: Some(plan.method.to_owned()),
+            installed,
+            latest: plan.latest,
+            message: Some(err.to_string()),
+        });
+    }
 
     persist_update_rows(&mut rows, agent, context.state, context.log_base)?;
     let failed = rows.iter().find(|row| row.status != "ran");
@@ -495,6 +563,8 @@ struct UpdateComponent<'a> {
     shell_rerun: bool,
     github_url: Option<&'a str>,
     version_pin: Option<&'a str>,
+    archive_layout: Option<&'a GithubInstall>,
+    archive: Option<&'a GivenArchive>,
 }
 
 fn update_components<'a>(
@@ -531,7 +601,17 @@ fn update_components<'a>(
             if let Some(version) = target.version.as_deref() {
                 component.version_pin = Some(version);
             }
+            component.archive = target.archive.as_ref();
             true
+        });
+    }
+    if let Some(component) = components
+        .iter()
+        .find(|component| component.archive.is_some() && component.archive_layout.is_none())
+    {
+        return Err(StackError::AgentArchiveUnsupported {
+            agent_id: entry.id.clone(),
+            step: component.step,
         });
     }
     Ok(components)
@@ -552,6 +632,8 @@ fn harness_component<'a>(
         shell_rerun: harness.update.shell_rerun,
         github_url: entry.github.as_deref(),
         version_pin: agent.harness_version.as_deref(),
+        archive_layout: harness.install.github.as_ref(),
+        archive: None,
     }
 }
 
@@ -568,6 +650,8 @@ fn adapter_component<'a>(
         shell_rerun: adapter.update.shell_rerun,
         github_url: adapter.github.as_deref().or(entry.github.as_deref()),
         version_pin: None,
+        archive_layout: adapter.archive_layout(),
+        archive: None,
     }
 }
 
@@ -580,8 +664,15 @@ struct UpdatePlan {
 
 enum UpdatePlanKind {
     InstallSet,
+    GivenArchive {
+        layout: Box<GithubInstall>,
+        archive: GivenArchive,
+        version: String,
+    },
     Apt(AptUpdate),
-    Native { command: String },
+    Native {
+        command: String,
+    },
 }
 
 fn choose_update_plan(
@@ -589,6 +680,23 @@ fn choose_update_plan(
     component: &UpdateComponent<'_>,
     installed_row: Option<&InstallerRun>,
 ) -> Result<UpdatePlan> {
+    // `update_components` pairs an archive with its layout and a version.
+    if let (Some(archive), Some(layout), Some(version)) = (
+        component.archive,
+        component.archive_layout,
+        component.version_pin,
+    ) {
+        return Ok(UpdatePlan {
+            method: INSTALLER_METHOD_GITHUB,
+            latest: Some(version.to_owned()),
+            install: InstallSet::default(),
+            kind: UpdatePlanKind::GivenArchive {
+                layout: Box::new(layout.clone()),
+                archive: archive.clone(),
+                version: version.to_owned(),
+            },
+        });
+    }
     // A version pin walks install's pinned lanes (github, then npm) and wins over
     // the recorded install method.
     if let Some(pin) = component.version_pin {
