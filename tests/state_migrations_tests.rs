@@ -1,3 +1,4 @@
+use acp_stack::runtime::agent::acp_bridge::AgentCapabilitiesDto;
 use acp_stack::state::{
     AuthFailureFilter, LogOrder, NewPromptRecord, NewSessionRecord, PromptStatus, StateStore,
     default_state_path,
@@ -33,7 +34,7 @@ fn migrations_are_idempotent() {
 
     assert_eq!(
         store.schema_version().expect("schema version should load"),
-        31
+        32
     );
 }
 
@@ -206,6 +207,38 @@ fn migration_029_numbers_session_logs_and_the_change_feed_from_existing_rows() {
 }
 
 #[test]
+fn migration_032_drops_the_retired_acp_stack_fork_point() {
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let path = tempdir.path().join("state.sqlite");
+    let connection = open_state_at_schema_28(&path);
+    connection
+        .execute_batch(
+            r#"
+            INSERT INTO agent_capabilities (agent_id, captured_at, capabilities_json)
+            VALUES
+                ('pi', '2026-11-20T00:00:00Z', '{"protocol_version":1,"capabilities":{},"fork_point":"acp-stack"}'),
+                ('air', '2026-11-20T00:00:00Z', '{"protocol_version":1,"capabilities":{},"fork_point":"jetbrains-air"}');
+            "#,
+        )
+        .expect("v0.1.20 capability rows should seed");
+    drop(connection);
+
+    let store = StateStore::open(&path).expect("state should open");
+    store.migrate().expect("migration should pass");
+    let fork_point = |agent_id: &str| {
+        let record = store
+            .latest_agent_capabilities(agent_id)
+            .expect("capabilities lookup")
+            .expect("capabilities row");
+        serde_json::from_str::<AgentCapabilitiesDto>(&record.capabilities_json)
+            .expect("capabilities should parse")
+            .fork_point
+    };
+    assert_eq!(fork_point("pi"), None);
+    assert!(fork_point("air").is_some());
+}
+
+#[test]
 fn migration_020_adds_prompt_status_window_indexes() {
     let tempdir = tempfile::tempdir().expect("tempdir should be created");
     let path = tempdir.path().join("state.sqlite");
@@ -298,7 +331,7 @@ fn rejects_state_database_from_newer_schema_version() {
     assert!(
         error
             .to_string()
-            .contains("state schema version 99 is newer than supported version 31")
+            .contains("state schema version 99 is newer than supported version 32")
     );
 }
 
@@ -941,7 +974,7 @@ fn migration_015_preserves_rows_inserted_at_schema_14() {
     store.migrate().expect("migration to latest should pass");
     assert_eq!(
         store.schema_version().expect("schema version should load"),
-        31
+        32
     );
     let inspection = Connection::open(&path).expect("sqlite inspection should open");
     let columns = inspection

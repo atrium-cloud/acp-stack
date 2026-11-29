@@ -183,3 +183,9 @@ id = 31
 name = "prompt_cursor_ids"
 sqlite_file = "031_prompt_cursor_ids.sqlite.sql"
 postgres_file = "031_prompt_cursor_ids.postgres.sql"
+
+[[migration]]
+id = 32
+name = "capabilities_fork_point"
+sqlite_file = "032_capabilities_fork_point.sqlite.sql"
+postgres_file = "032_capabilities_fork_point.postgres.sql"

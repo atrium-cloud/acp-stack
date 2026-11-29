@@ -301,6 +301,14 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         sqlite: include_str!("../../migrations/031_prompt_cursor_ids.sqlite.sql"),
         postgres: include_str!("../../migrations/031_prompt_cursor_ids.postgres.sql"),
     },
+    Migration {
+        id: 32,
+        name: "capabilities_fork_point",
+        sqlite_file: "032_capabilities_fork_point.sqlite.sql",
+        postgres_file: "032_capabilities_fork_point.postgres.sql",
+        sqlite: include_str!("../../migrations/032_capabilities_fork_point.sqlite.sql"),
+        postgres: include_str!("../../migrations/032_capabilities_fork_point.postgres.sql"),
+    },
 ];
 
 /// Read-only accessor for the migration registry, including Postgres SQL.
