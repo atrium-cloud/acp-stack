@@ -94,13 +94,21 @@ pub(super) fn run_agent_install_step(flow: &mut InitFlow) -> Result<()> {
             let outcome = run_install_with_retry(
                 |attempt| {
                     let message = agent_install_progress_message(attempt);
+                    let install = || {
+                        install_configured_agent(
+                            home,
+                            config,
+                            registry,
+                            store,
+                            &plan.harness,
+                            args.agent_components.as_ref(),
+                        )
+                    };
                     if install_interactive {
-                        prompt::with_spinner(&message, || {
-                            install_configured_agent(home, config, registry, store, &plan.harness)
-                        })
+                        prompt::with_spinner(&message, install)
                     } else {
                         init_println!(output_mode, "progress: {message}");
-                        install_configured_agent(home, config, registry, store, &plan.harness)
+                        install()
                     }
                 },
                 |attempt, error, delay| {

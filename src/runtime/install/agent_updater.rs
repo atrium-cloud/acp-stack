@@ -131,6 +131,12 @@ impl AgentUpdateComponents {
             self.harness.as_ref()
         }
     }
+
+    /// The archive and version given for `step`, once [`Self::validate`] has passed.
+    pub(crate) fn given_archive(&self, step: &str) -> Option<(&GivenArchive, &str)> {
+        let target = self.target(step)?;
+        Some((target.archive.as_ref()?, target.version.as_deref()?))
+    }
 }
 
 /// Why an update never ran, beside the prose `reason`.
@@ -1187,4 +1193,4 @@ fn command_error_row(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -8,6 +8,30 @@ pub fn install_resolved_capture(
     agent: &AgentConfig,
     entry: &RegistryEntry,
     harness_install: &HarnessInstall,
+    agent_env: HashMap<String, String>,
+    host: &HostExec,
+    dest_dir: &Path,
+    progress: Option<&InstallProgress<'_>>,
+) -> InstallerSequenceResult {
+    install_resolved_capture_with_archives(
+        agent,
+        entry,
+        harness_install,
+        None,
+        agent_env,
+        host,
+        dest_dir,
+        progress,
+    )
+}
+
+/// [`install_resolved_capture`] where each component `archives` names installs from that archive.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn install_resolved_capture_with_archives(
+    agent: &AgentConfig,
+    entry: &RegistryEntry,
+    harness_install: &HarnessInstall,
+    archives: Option<&AgentUpdateComponents>,
     _agent_env: HashMap<String, String>,
     host: &HostExec,
     dest_dir: &Path,
@@ -29,6 +53,7 @@ pub fn install_resolved_capture(
             }
         };
     let entry = &*entry;
+    let given = |step: &str| archives.and_then(|archives| archives.given_archive(step));
     // A declared sha256 pin downgrades step-level spawn gates to the header check, which never
     // executes the file; `final_verification` then owns the pin check followed by the probe.
     let pin_declared = agent.expected_sha256.is_some();
@@ -86,7 +111,7 @@ pub fn install_resolved_capture(
                     };
                 }
             }
-            let adapter_chain = install_one_with_fallback(
+            let adapter_chain = install_field(
                 &entry.id,
                 "adapter.install",
                 STEP_ADAPTER,
@@ -98,6 +123,8 @@ pub fn install_resolved_capture(
                 dest_dir,
                 pin_declared,
                 progress,
+                adapter.archive_layout(),
+                given(STEP_ADAPTER),
             );
             rows.extend(adapter_chain.rows);
             if let Some(err) = adapter_chain.terminal_error {
@@ -127,7 +154,7 @@ pub fn install_resolved_capture(
         // rather than propagating at scope exit.
         let (harness_chain, adapter_chain) = std::thread::scope(|scope| {
             let harness_thread = scope.spawn(move || {
-                install_one_with_fallback(
+                install_field(
                     &harness_id,
                     "harness.install",
                     STEP_HARNESS,
@@ -139,10 +166,12 @@ pub fn install_resolved_capture(
                     &harness_dest,
                     pin_declared,
                     progress,
+                    harness.install.github.as_ref(),
+                    given(STEP_HARNESS),
                 )
             });
             let adapter_thread = scope.spawn(move || {
-                install_one_with_fallback(
+                install_field(
                     &adapter_id,
                     "adapter.install",
                     STEP_ADAPTER,
@@ -154,6 +183,8 @@ pub fn install_resolved_capture(
                     &adapter_dest,
                     pin_declared,
                     progress,
+                    adapter.archive_layout(),
+                    given(STEP_ADAPTER),
                 )
             });
             let harness_chain = harness_thread
@@ -203,7 +234,7 @@ pub fn install_resolved_capture(
         return InstallerSequenceResult { outcome, rows };
     }
 
-    let chain = install_one_with_fallback(
+    let chain = install_field(
         &entry.id,
         "harness.install",
         harness_step_label,
@@ -215,6 +246,8 @@ pub fn install_resolved_capture(
         dest_dir,
         pin_declared,
         progress,
+        harness.install.github.as_ref(),
+        given(STEP_HARNESS),
     );
     rows.extend(chain.rows);
     if let Some(err) = chain.terminal_error {
@@ -430,6 +463,63 @@ pub(crate) fn install_one_with_fallback(
             };
         }
     }
+}
+
+/// [`install_one_with_fallback`], or [`install_given_archive`] when the caller gave this field an
+/// archive and `layout` places it.
+#[allow(clippy::too_many_arguments)]
+fn install_field(
+    agent_id: &str,
+    field: &str,
+    step_label: &'static str,
+    install: &InstallSet,
+    github_url: Option<&str>,
+    version_pin: Option<&str>,
+    env: &HashMap<String, String>,
+    host: &HostExec,
+    dest_dir: &Path,
+    pin_declared: bool,
+    progress: Option<&InstallProgress<'_>>,
+    layout: Option<&GithubInstall>,
+    given: Option<(&GivenArchive, &str)>,
+) -> FallbackChain {
+    let Some((archive, version)) = given else {
+        return install_one_with_fallback(
+            agent_id,
+            field,
+            step_label,
+            install,
+            github_url,
+            version_pin,
+            env,
+            host,
+            dest_dir,
+            pin_declared,
+            progress,
+        );
+    };
+    let Some(layout) = layout else {
+        return FallbackChain {
+            rows: vec![InstallerRowDraft::config_error(step_label)],
+            terminal_error: Some(StackError::AgentArchiveUnsupported {
+                agent_id: agent_id.to_owned(),
+                step: step_label,
+            }),
+        };
+    };
+    install_given_archive(
+        agent_id,
+        field,
+        step_label,
+        layout,
+        github_url,
+        archive,
+        version,
+        host,
+        dest_dir,
+        pin_declared,
+        progress,
+    )
 }
 
 /// Install one field from a caller-supplied archive laid out as `layout`, recording `version`.

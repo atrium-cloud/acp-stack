@@ -18,6 +18,7 @@ use crate::runtime::agent::acp_bridge::resolve_command_path;
 use crate::runtime::install::agent_registry::{
     ArchiveKind, GithubInstall, InstallSet, RegistryEntry, RegistryKind,
 };
+use crate::runtime::install::agent_updater::AgentUpdateComponents;
 use crate::runtime::install::github_release::GivenArchive;
 use crate::runtime::install::install_ownership::install_components;
 use crate::runtime::process_runner::HostExec;
@@ -600,6 +601,7 @@ pub fn install_resolved(
     agent: &AgentConfig,
     entry: &RegistryEntry,
     harness: &HarnessInstall,
+    archives: Option<&AgentUpdateComponents>,
     agent_env: HashMap<String, String>,
     host: &HostExec,
     dest_dir: &Path,
@@ -613,10 +615,11 @@ pub fn install_resolved(
         operation: INSTALLER_OPERATION_INSTALL,
         log_base,
     };
-    let mut result = install_resolved_capture(
+    let mut result = execute::install_resolved_capture_with_archives(
         agent,
         entry,
         harness,
+        archives,
         agent_env,
         host,
         dest_dir,

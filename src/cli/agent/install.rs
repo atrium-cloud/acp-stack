@@ -175,6 +175,7 @@ pub(super) fn run_agent_install(args: AgentInstallArgs, output: OutputFormat) ->
             &config.agent,
             entry,
             &HarnessInstall::Install,
+            None,
             Default::default(),
             &host,
             &dest,

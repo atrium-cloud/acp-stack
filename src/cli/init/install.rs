@@ -8,10 +8,11 @@ use crate::runtime::agent::provider_keys::{
     resolve_agent_environment, resolve_agent_environment_without_secrets,
 };
 use crate::runtime::install::agent_installer::{
-    HarnessInstall, InstallerOutcome, install_resolved, resolve_creates_for_init_resume,
-    run_installer,
+    HarnessInstall, InstallerOutcome, STEP_INSTALL, install_resolved,
+    resolve_creates_for_init_resume, run_installer,
 };
 use crate::runtime::install::agent_registry::{RegistryCatalog, effective_registry_entry};
+use crate::runtime::install::agent_updater::AgentUpdateComponents;
 use crate::runtime::install::install_ownership::{
     BinaryOwnership, ComponentRole, InstallComponent, classify_component, install_components,
 };
@@ -247,10 +248,17 @@ pub(super) fn install_configured_agent(
     registry: &RegistryCatalog,
     store: &StateStore,
     harness: &HarnessInstall,
+    archives: Option<&AgentUpdateComponents>,
 ) -> Result<InstallerOutcome> {
     let host = HostExec::new(home, &config.workspace.sandbox)?;
     let log_base = crate::state::default_installer_log_base(home);
     if let Some(install) = config.agent.install.as_ref() {
+        if archives.is_some() {
+            return Err(StackError::AgentArchiveUnsupported {
+                agent_id: config.agent.id.clone(),
+                step: STEP_INSTALL,
+            });
+        }
         let env = resolve_agent_env(home, config)?;
         return run_installer(
             &config.agent.id,
@@ -268,6 +276,7 @@ pub(super) fn install_configured_agent(
         &config.agent,
         entry,
         harness,
+        archives,
         Default::default(),
         &host,
         &local_bin_dir(home),
@@ -315,6 +324,8 @@ fn install_error_is_retryable(error: &StackError) -> bool {
     !matches!(
         error,
         StackError::AgentNotConfigured
+            | StackError::AgentArchiveRejected { .. }
+            | StackError::AgentArchiveUnsupported { .. }
             | StackError::AgentInstallerBinaryUnrunnable { .. }
             | StackError::AgentInstallerCreatesMissing { .. }
             | StackError::AgentInstallerPrerequisitesMissing { .. }
@@ -405,6 +416,23 @@ id = "bundled-cli-sdk"
 
 [agents.harness.install]
 provided_by = "adapter"
+
+[[agents]]
+id = "bundle-cli"
+name = "Bundle CLI"
+kind = "native"
+headless_compatible = true
+support_doc = "docs/agents/bundle-cli.md"
+github = "https://github.com/example/bundle-cli"
+
+[agents.harness]
+id = "bundle-cli"
+
+[agents.harness.install.github]
+asset_pattern = "bundle-cli.tar.gz"
+archive = "tar.gz"
+bundle_binary_path = "bundle-cli/bundle-cli"
+binary_name = "bundle-cli"
 "#;
 
     fn registry() -> RegistryCatalog {
@@ -525,6 +553,40 @@ provided_by = "adapter"
             recorded_agent_install(r#"{"harness_version": 3}"#),
             Err(StackError::InitRunCorrupted { .. })
         ));
+    }
+
+    #[test]
+    fn an_init_with_agent_components_installs_the_harness_from_its_archive() {
+        use crate::runtime::install::agent_updater::tests::{archive_body, serve_archive, tar_gz};
+        let home = tempfile::tempdir().expect("home");
+        let store = StateStore::open(home.path().join("state.sqlite")).expect("state");
+        store.migrate().expect("migrate");
+        let config = config_for("bundle-cli", "bundle-cli", home.path());
+        let bundle = tar_gz(&[("bundle-cli/bundle-cli", b"#!/bin/sh\n", 0o755)]);
+        let server = serve_archive(bundle.clone());
+        let components = serde_json::from_value(serde_json::json!({
+            "harness": { "version": "v2.0.0", "archive": archive_body(&server, &bundle) }
+        }))
+        .expect("agent_components");
+
+        install_configured_agent(
+            home.path(),
+            &config,
+            &registry(),
+            &store,
+            &HarnessInstall::Install,
+            Some(&components),
+        )
+        .expect("install");
+
+        let release = crate::runtime::install::managed_bundles_dir(home.path())
+            .join("bundle-cli/releases/v2.0.0");
+        let link = std::fs::read_link(local_bin_dir(home.path()).join("bundle-cli")).expect("link");
+        assert_eq!(link, release.join("bundle-cli/bundle-cli"));
+        let rows = store
+            .latest_successful_installer_runs_for_agent("bundle-cli")
+            .expect("rows");
+        assert_eq!(rows[0].version.as_deref(), Some("v2.0.0"));
     }
 
     #[test]

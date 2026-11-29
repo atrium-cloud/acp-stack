@@ -452,6 +452,11 @@ pub struct InitArgs {
     /// turn with the configured model, and a failed turn parks the run for another close.
     #[arg(skip)]
     pub(super) provider_check: bool,
+    /// From the hosted start request (`agent_components`): components installed from a given
+    /// archive. Kept out of the recorded args because the archive URLs carry credentials.
+    #[arg(skip)]
+    pub(super) agent_components:
+        Option<crate::runtime::install::agent_updater::AgentUpdateComponents>,
     /// Extension declarations from the hosted start request (`extensions`),
     /// staged into the starter config before any tracked step runs.
     #[arg(skip)]
@@ -575,6 +580,7 @@ impl Default for InitArgs {
             native_config_revision: None,
             defer_provider_credentials: false,
             provider_check: false,
+            agent_components: None,
             prompt_extensions: std::collections::BTreeMap::new(),
             prompt_sandbox_mask_paths: Vec::new(),
             prompt_sandbox_mask_files: Vec::new(),

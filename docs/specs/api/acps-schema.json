@@ -1800,6 +1800,17 @@
               null
             ]
           },
+          "agent_components": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/request/AgentUpdateComponents"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Components to install from a given archive, shaped like `components` on\n`POST /v1/agent/update`; each named component needs `version` and\n`archive`. A component not named installs as without it. Conflicts with\n`agent_version` and `existing_agent: use-existing` when it names `harness`."
+          },
           "acp_prompt_action": {
             "type": [
               "string",

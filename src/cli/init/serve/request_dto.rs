@@ -143,6 +143,11 @@ pub(super) struct StartInitRequest {
     /// `harness_version`, else with its latest release.
     #[schemars(extend("enum" = ["use-existing", "replace-latest", "replace-version", null]))]
     existing_agent: Option<String>,
+    /// Components to install from a given archive, shaped like `components` on
+    /// `POST /v1/agent/update`; each named component needs `version` and
+    /// `archive`. A component not named installs as without it. Conflicts with
+    /// `agent_version` and `existing_agent: use-existing` when it names `harness`.
+    agent_components: Option<crate::runtime::install::agent_updater::AgentUpdateComponents>,
     /// How an agent's `session/request_permission` is answered, mirroring
     /// `--acp-prompt-action`: `ask` records the request and waits for a
     /// decision, `approve` decides it on arrival for unattended operation.
@@ -519,6 +524,31 @@ impl StartInitRequest {
         if let Some(version) = self.agent_version.as_deref() {
             validate_agent_version_value("agent_version", version)?;
         }
+        if let Some(components) = &self.agent_components {
+            let names_harness = components.harness.is_some();
+            WireGuard::check([
+                WireGuard {
+                    field: "agent_components",
+                    violated: [&components.harness, &components.adapter]
+                        .into_iter()
+                        .flatten()
+                        .any(|target| target.archive.is_none()),
+                    reason: "each named component requires an archive",
+                },
+                WireGuard {
+                    field: "agent_components",
+                    violated: names_harness && self.agent_version.is_some(),
+                    reason: "agent_components.harness conflicts with agent_version",
+                },
+                WireGuard {
+                    field: "agent_components",
+                    violated: names_harness
+                        && self.existing_agent.as_deref() == Some("use-existing"),
+                    reason: "agent_components.harness conflicts with existing_agent use-existing",
+                },
+            ])?;
+            components.validate()?;
+        }
         self.validate_custom_agent_declaration()?;
         // Ordered after the custom-agent declaration so a request that names both still reports
         // the custom-agent conflict.
@@ -735,6 +765,7 @@ impl StartInitRequest {
         args.agent_update = self.agent_update;
         args.agent_update_frequency = self.agent_update_frequency;
         args.agent_version = self.agent_version;
+        args.agent_components = self.agent_components;
         args.existing_agent = self
             .existing_agent
             .as_deref()

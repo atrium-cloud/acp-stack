@@ -731,7 +731,7 @@ fn update_pi(
     (report, state)
 }
 
-fn serve_archive(bytes: Vec<u8>) -> crate::http_client::test_server::TestServer {
+pub(crate) fn serve_archive(bytes: Vec<u8>) -> crate::http_client::test_server::TestServer {
     let router = axum::Router::new().route(
         "/archive.tar.gz",
         axum::routing::get(move || std::future::ready(bytes.clone())),
@@ -740,7 +740,7 @@ fn serve_archive(bytes: Vec<u8>) -> crate::http_client::test_server::TestServer 
 }
 
 /// The request's `archive` object, with a query standing in for a presigned signature.
-fn archive_body(
+pub(crate) fn archive_body(
     server: &crate::http_client::test_server::TestServer,
     bytes: &[u8],
 ) -> serde_json::Value {
@@ -752,7 +752,7 @@ fn archive_body(
     })
 }
 
-fn tar_gz(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
+pub(crate) fn tar_gz(entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
     let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     let mut builder = tar::Builder::new(encoder);
     for (path, payload, mode) in entries {
