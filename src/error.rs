@@ -92,6 +92,9 @@ pub enum StackError {
     #[error("native Agent config import failed ({code})")]
     NativeAgentConfigOperationFailed { code: String },
 
+    #[error("native session file transfer failed ({code})")]
+    NativeSessionFile { code: &'static str },
+
     #[error("sandbox setup failed: {reason}")]
     SandboxFailed { reason: String },
 

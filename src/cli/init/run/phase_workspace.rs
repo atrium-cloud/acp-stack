@@ -382,6 +382,14 @@ pub(super) fn run_capability_probe_step(flow: &mut InitFlow) -> Result<()> {
                         ),
                         &installer_runs,
                     );
+                    let workload =
+                        crate::runtime::agent::config_io::WorkloadHome::resolve(config, home)?;
+                    capabilities.native_session_files =
+                        crate::runtime::agent::native_sessions::has_session_store(
+                            &config.agent.id,
+                            &config.agent.env,
+                            &workload,
+                        );
                     store.upsert_agent_capabilities(&config.agent.id, &capabilities.to_json()?)?;
                     // Best-effort: an unresolvable MCP declaration surfaces at session time, not here.
                     match crate::runtime::agent::mcp::resolve_mcp_servers(

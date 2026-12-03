@@ -584,7 +584,8 @@ All skill routes load config leniently, dropping individually invalid `[[skills.
 - Tier: `session`
 - Request: none.
 - Response: `{ "agent_id", "adapter"?, "captured_at", "capabilities", "process_state" }`. The latest handshake snapshot when available.
-    - `capabilities` is the same snapshot object the start/restart responses embed: `{ "protocol_version", "capabilities": {…ACP capability set…}, "agent_name", "agent_title", "agent_version", "agent_id", "harness_version", "adapter_id", "adapter_version", "fork_point" }`. Every key is present; the string fields are nullable.
+    - `capabilities` is the same snapshot object the start/restart responses embed: `{ "protocol_version", "capabilities": {…ACP capability set…}, "agent_name", "agent_title", "agent_version", "agent_id", "harness_version", "adapter_id", "adapter_version", "fork_point", "native_session_files" }`. Every key is present; the string fields are nullable.
+    - `native_session_files` is true when the agent's harness keeps a session store that `GET /v1/sessions/{id}/native-file` and `POST /v1/sessions/native-files` read and write. Pi Agent (`pi`) is the one such harness. An agent configured with its own session directory (`PI_CODING_AGENT_SESSION_DIR` or `PI_CODING_AGENT_DIR` in `[agent].env`, or `sessionDir` in `~/.pi/agent/settings.json`) reports `false`, and both routes answer `400 agent.native_sessions_unsupported`.
     - The inner `capabilities` map is the agent's `initialize` advertisement, unchanged. An agent that advertises `sessionCapabilities.fork` accepts a `message_id` on `POST /v1/sessions/{id}/fork`, and a given prompt qualifies once its `message_id_acknowledged` is true.
     - `fork_point` is the adapter's declared fork-point dialect from `data/agents.toml`: `jetbrains-air`, or `null` when none is declared. See [Fork Points](../acp/acp-bridge.md#fork-points).
     - `agent_id` is the configured `[agent].id` the snapshot was captured from. `harness_version` and `adapter_version` are the installed versions from the latest successful installer rows (`harness`/`install` and `adapter` steps), read at the moment of capture; `adapter_id` is the adapter the agent was launched through. Each is null when there is nothing to report: native agents carry no adapter fields, a harness bundled by its adapter has no harness version, and shell-recipe installs record no version.
@@ -819,6 +820,27 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
 - Request: optional `cwd` and `target_id` (alias `target`) in the JSON body.
 - Response: standard envelope with the capability-ignored rules above.
 - Notes: loads an existing agent session. Explicit load/resume CWDs are stored after the agent accepts the call.
+
+### `GET /v1/sessions/{id}/native-file`
+
+- Tier: `session`
+- Request: none.
+- Response: `{ "filename", "content" }`, the agent's own file for this session as text. For Pi Agent the file is `<timestamp>_<agent_session_id>.jsonl` from any cwd directory of `~/.pi/agent/sessions/` in the workload home.
+- Errors: `404 session.native_file_not_found` when the agent has written no file for the session; `400 agent.native_sessions_unsupported` when the session's agent has no known session store; `413 session.native_file_too_large` above 32 MiB.
+
+### `POST /v1/sessions/native-files`
+
+- Tier: `session`
+- Request: `{ "filename", "content" }`, as `GET /v1/sessions/{id}/native-file` answers it.
+- Response: the imported session, as `POST /v1/sessions/{id}/load` answers it, with `status: "available"`.
+- Errors:
+    - `400 session.native_file_invalid`: the filename is not one path component of the form `<stem>_<id>.jsonl`, the first line is not a session header, the header id differs from the filename id, or the header cwd is not absolute, contains `..`, or sits outside `workspace.root`.
+    - `409 session.native_file_exists`: the agent session id already names a session of this target, or the store already holds a file for it.
+    - `400 agent.native_sessions_unsupported` and `413 session.native_file_too_large` as the export answers them; the body also stays within the configured request size limit.
+    - `502 agent.native_session_not_listed`: the agent's session list omitted the written file.
+- Notes:
+    - Writes the file into the running agent's store as the workload identity, creating the header cwd below `workspace.root` when missing, lists it into a row, loads it once so its history lands as session events, and detaches it. The answered `cwd` is the canonical spelling of the header cwd.
+    - A failure after the write deletes the row as `POST /v1/sessions/{id}/delete` does, or removes the file when no row exists, then answers the original error.
 
 ### `POST /v1/sessions/{id}/resume`
 

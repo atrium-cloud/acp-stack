@@ -5,7 +5,7 @@ use super::*;
 /// settles those requests.
 const SESSION_CLOSED_PERMISSION_REASON: &str = "session-closed";
 const SESSION_DETACHED_PERMISSION_REASON: &str = "session-detached";
-const SESSION_DELETED_PERMISSION_REASON: &str = "session-deleted";
+pub(super) const SESSION_DELETED_PERMISSION_REASON: &str = "session-deleted";
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct SessionsCancelResponse {

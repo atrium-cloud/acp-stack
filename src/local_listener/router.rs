@@ -35,9 +35,9 @@ use crate::api::routes::sessions::{
     sessions_close_handler, sessions_commands_handler, sessions_commands_run_handler,
     sessions_config_options_handler, sessions_config_options_set_handler, sessions_create_handler,
     sessions_detach_handler, sessions_events_handler, sessions_fork_handler, sessions_get_handler,
-    sessions_list_handler, sessions_load_handler, sessions_prompt_handler,
-    sessions_prompt_status_handler, sessions_resume_handler, sessions_snapshot_handler,
-    sessions_status_handler,
+    sessions_list_handler, sessions_load_handler, sessions_native_file_get_handler,
+    sessions_native_file_import_handler, sessions_prompt_handler, sessions_prompt_status_handler,
+    sessions_resume_handler, sessions_snapshot_handler, sessions_status_handler,
 };
 use crate::api::routes::skills::{
     skills_catalog_handler, skills_list_handler, skills_source_get_handler,
@@ -107,10 +107,18 @@ pub fn build_local_router(state: AppState) -> Router {
         .route("/v1/sessions/-/status", get(sessions_status_handler))
         .route("/v1/sessions/-/changes", get(sessions_change_feed_handler))
         .route(
+            "/v1/sessions/native-files",
+            post(sessions_native_file_import_handler),
+        )
+        .route(
             "/v1/sessions/{id}",
             get(sessions_get_handler).delete(sessions_close_handler),
         )
         .route("/v1/sessions/{id}/load", post(sessions_load_handler))
+        .route(
+            "/v1/sessions/{id}/native-file",
+            get(sessions_native_file_get_handler),
+        )
         .route("/v1/sessions/{id}/resume", post(sessions_resume_handler))
         .route("/v1/sessions/{id}/fork", post(sessions_fork_handler))
         .route("/v1/sessions/{id}/prompt", post(sessions_prompt_handler))

@@ -37,6 +37,7 @@ pub(super) enum AcpsRequestTypes {
         crate::runtime::agent::native_config_import::NativeConfigImportRequest,
     ),
     NativeConfigInspectBody(crate::api::routes::native_config::NativeConfigInspectBody),
+    NativeSessionFile(crate::runtime::agent::native_sessions::NativeSessionFile),
     PermissionApproveBody(crate::api::routes::permissions::PermissionApproveBody),
     PermissionDenyBody(crate::api::routes::permissions::PermissionDenyBody),
     SecretsSetBody(crate::api::routes::config::SecretsSetBody),

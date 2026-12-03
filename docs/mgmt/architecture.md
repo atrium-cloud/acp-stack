@@ -51,6 +51,7 @@ flowchart LR
 - Provider model catalog: live provider model-list fetch and per-provider cache (`src/runtime/agent/provider_model_catalog.rs`) backing `GET /v1/models` and `availableModels` provisioning, plus the endpoint probe the server's Pi Agent starts run for a provider row with several endpoints and the hidden-endpoint reader Pi's launch env uses.
 - Agent switch: harness migration planning, provider/API-key compatibility, model selection on the switch route (`src/api/routes/agent/switch/model.rs`), and the pending-switch journal (`src/runtime/agent/switch_journal.rs`) that makes retries converge.
 - Native config import: redacted inspection and transactional semantic replacement of supported harness global config.
+- Native session files: each harness's session store location, cwd directory naming, and header validation for exporting and importing one agent session file (`src/runtime/agent/native_sessions.rs`).
 
 ### Install and update
 

@@ -979,6 +979,23 @@
         },
         "additionalProperties": false
       },
+      "NativeSessionFile": {
+        "type": "object",
+        "description": "An agent-native session file, as exported and as imported.",
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "content"
+        ],
+        "additionalProperties": false
+      },
       "PermissionApproveBody": {
         "type": "object",
         "properties": {
@@ -2500,6 +2517,11 @@
             ],
             "description": "Catalog-declared `_meta` dialect the launched adapter reads a breakpoint\nfork point from when a prompt has no session cursor. No ACP capability names\nthe JetBrains AIR extension, so this declaration is what makes it reachable.",
             "default": null
+          },
+          "native_session_files": {
+            "type": "boolean",
+            "description": "Whether the native session file routes can read and write this harness's session store.",
+            "default": false
           }
         },
         "required": [
@@ -2512,7 +2534,8 @@
           "harness_version",
           "adapter_id",
           "adapter_version",
-          "fork_point"
+          "fork_point",
+          "native_session_files"
         ],
         "description": "Our owned view of the `initialize` response. Mirrors the protocol shape\nbut is independent of the SDK's `AgentCapabilities` type so our\n`GET /v1/agent/capabilities` JSON contract stays stable across SDK\nminor-version churn."
       },
@@ -5851,6 +5874,23 @@
             "type": "string"
           }
         },
+        "additionalProperties": false
+      },
+      "NativeSessionFile": {
+        "type": "object",
+        "description": "An agent-native session file, as exported and as imported.",
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "content"
+        ],
         "additionalProperties": false
       },
       "PermissionDecisionView": {

@@ -3,7 +3,10 @@
 
 use super::*;
 use crate::redaction::redact_text;
+use crate::runtime::agent::config_io::WorkloadHome;
+use crate::runtime::agent::native_sessions;
 use crate::runtime::mediation::commands::process::exit_signal;
+use crate::runtime::sandbox::SandboxProfile;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn spawn_agent_bridge(
@@ -116,11 +119,16 @@ pub(super) async fn spawn_agent_bridge(
                 )
             }
         };
+    let native_session_files = SandboxProfile::resolve(&sandbox).is_ok_and(|profile| {
+        let workload = WorkloadHome::for_profile(&profile, home);
+        native_sessions::has_session_store(&agent.id, &agent.env, &workload)
+    });
     let agent_id = agent.id.clone();
     let started_payload = started_data.to_string();
     let started_row_result = state
         .write(move |store| {
             let mut capabilities = capabilities;
+            capabilities.native_session_files = native_session_files;
             // Versions are read in the same job as the capability write so the stored
             // snapshot pairs this process's advertisement with the install it launched from.
             let installer_runs = store.latest_successful_installer_runs_for_agent(&agent_id)?;

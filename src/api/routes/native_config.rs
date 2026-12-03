@@ -454,7 +454,7 @@ fn spawn_queued_worker(state: AppState, operation_id: String) {
     });
 }
 
-fn native_workload_home(state: &AppState) -> Result<WorkloadHome> {
+pub(crate) fn native_workload_home(state: &AppState) -> Result<WorkloadHome> {
     WorkloadHome::resolve(&state.config, &state.runtime_paths.home)
 }
 

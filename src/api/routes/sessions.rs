@@ -27,6 +27,7 @@ pub(crate) mod config_options;
 pub(crate) mod events;
 pub(crate) mod lifecycle;
 pub(crate) mod list;
+pub(crate) mod native_file;
 pub(crate) mod prompts;
 pub(crate) mod status;
 pub(crate) mod teardown;
@@ -46,6 +47,9 @@ pub(crate) use lifecycle::{
     sessions_resume_handler,
 };
 pub(crate) use list::{sessions_change_feed_handler, sessions_list_handler};
+pub(crate) use native_file::{
+    sessions_native_file_get_handler, sessions_native_file_import_handler,
+};
 pub(crate) use prompts::{sessions_prompt_handler, sessions_prompt_status_handler};
 pub(crate) use status::sessions_status_handler;
 pub(crate) use teardown::{

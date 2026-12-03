@@ -46,6 +46,7 @@ pub(super) fn error_code(err: &StackError) -> Option<&'static str> {
         PromptBodyInvalid(_) | SessionCwdInvalid { .. } => "prompt.body_invalid",
         PromptUnsupportedModality { .. } => "prompt.unsupported_modality",
         SessionTargetRenameConflict { .. } => "session.target_rename_conflict",
+        NativeSessionFile { code } => code,
         _ => return None,
     })
 }
@@ -99,6 +100,16 @@ pub(super) fn public_message(err: &StackError) -> Option<String> {
         } => format!(
             "cannot move {count} session(s) from `{old_target_id}` to `{new_target_id}`: the new target already has session(s) with the same agent session id"
         ),
+        NativeSessionFile { code } => match *code {
+            "session.native_file_not_found" => "the agent has written no file for this session",
+            "session.native_file_too_large" => "the session file exceeds the size limit",
+            "session.native_file_invalid" => "the session file name or header is invalid",
+            "session.native_file_exists" => "the agent already holds this session",
+            "agent.native_sessions_unsupported" => "the agent has no known session store",
+            "agent.native_session_not_listed" => "the agent did not list the imported session",
+            _ => "native session file transfer failed",
+        }
+        .to_owned(),
         _ => return None,
     })
 }
@@ -123,6 +134,13 @@ pub(super) fn http_status(err: &StackError) -> Option<StatusCode> {
         | PromptBodyInvalid(_)
         | SessionCwdInvalid { .. }
         | PromptUnsupportedModality { .. } => StatusCode::BAD_REQUEST,
+        NativeSessionFile { code } => match *code {
+            "session.native_file_not_found" => StatusCode::NOT_FOUND,
+            "session.native_file_too_large" => StatusCode::PAYLOAD_TOO_LARGE,
+            "session.native_file_exists" => StatusCode::CONFLICT,
+            "agent.native_session_not_listed" => StatusCode::BAD_GATEWAY,
+            _ => StatusCode::BAD_REQUEST,
+        },
         _ => return None,
     })
 }

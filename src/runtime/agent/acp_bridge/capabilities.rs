@@ -52,6 +52,9 @@ pub struct AgentCapabilitiesDto {
     /// the JetBrains AIR extension, so this declaration is what makes it reachable.
     #[serde(default)]
     pub fork_point: Option<ForkPointDialect>,
+    /// Whether the native session file routes can read and write this harness's session store.
+    #[serde(default)]
+    pub native_session_files: bool,
 }
 
 /// A configured MCP server left out of one session open, and why. Recorded per
@@ -373,6 +376,7 @@ impl AgentCapabilitiesDto {
             adapter_id: None,
             adapter_version: None,
             fork_point: None,
+            native_session_files: false,
         })
     }
 }
@@ -396,6 +400,7 @@ mod tests {
             adapter_id: None,
             adapter_version: None,
             fork_point: None,
+            native_session_files: false,
         }
     }
 
@@ -694,6 +699,7 @@ mod tests {
             adapter_id: None,
             adapter_version: None,
             fork_point: None,
+            native_session_files: false,
         };
         assert!(!no_mcp_key.advertises_mcp_support());
     }

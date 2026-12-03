@@ -54,6 +54,7 @@ pub(super) enum AcpsResponseTypes {
     ModelsResponse(crate::api::routes::providers::ModelsResponse),
     NativeConfigInspection(crate::runtime::agent::native_config_import::NativeConfigInspection),
     NativeConfigOperation(crate::runtime::agent::native_config_import::NativeConfigOperation),
+    NativeSessionFile(crate::runtime::agent::native_sessions::NativeSessionFile),
     PermissionDecisionView(crate::runtime::mediation::permissions::PermissionDecisionView),
     PermissionRequestView(crate::runtime::mediation::permissions::PermissionRequestView),
     PermissionsListResponse(crate::api::routes::permissions::PermissionsListResponse),
