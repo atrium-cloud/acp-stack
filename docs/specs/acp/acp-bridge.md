@@ -12,7 +12,7 @@ The advertisement is also captured session-free. The init capability probe spawn
 
 The snapshot persisted at agent start, restart, and switch, and after init, is the effective capability set: what acp-stack can actually drive for this agent, which is the handshake advertisement plus what the agent catalog declares. A consumer reading the snapshot needs no second input to decide which session operations are available. It is served by `GET /v1/agent/capabilities` and stored in `agent_capabilities`.
 
-The `capabilities` map is the agent's own advertisement, unchanged, and the snapshot carries the adapter's catalog-declared `fork_point` dialect beside it. An agent that advertises `sessionCapabilities.fork` can be forked at a prompt; whether a given prompt can be named is that prompt's `message_id_acknowledged` (see [Fork Points](#fork-points)).
+The `capabilities` map is the agent's own advertisement, unchanged, and the snapshot carries the adapter's catalog-declared `fork_point` dialect and `fork_keeps_cursors` declaration beside it. An agent that advertises `sessionCapabilities.fork` can be forked at a prompt; whether a given prompt can be named is that prompt's `message_id_acknowledged` (see [Fork Points](#fork-points)).
 
 Initialization failure prevents the agent from becoming ready and is reported in agent status.
 
@@ -150,8 +150,9 @@ The bridge advertises `clientCapabilities.session.cursors` at `initialize`, so a
 
 - ACP v1 never reports a prompt to its sender, so the position just before a prompt is the one `after` the last entity the client held when the prompt was sent: the last agent message, agent thought, user message, tool call, or compaction the agent reported with an id.
 - The first announcement of a cursor whose `capabilities.fork` is set and whose anchor names that position, arriving during the prompt's turn, is the prompt's fork point. A turn that settles successfully records it on the turn's `prompts` row as `cursor_id`. A cursor anchored anywhere else is left unrecorded.
+- An agent can also return the prompt's cursor id on its `session/prompt` response as `_meta.acpStack.promptCursorId`. A turn that settles successfully records that id as `cursor_id` ahead of any announced one, so a session's first prompt and the first prompt after a re-attach, which have no anchor, get a cursor too.
 - Cursor updates outside a live turn, including those a `session/load` replays, and later patches to an announced cursor leave the recorded ids unchanged.
-- A cursor belongs to the agent session that announced it, so a fork child's inherited prompts carry none, and keep their acknowledgement only on an adapter with a declared fork-point dialect.
+- An adapter declaring `fork_keeps_cursors` in `data/agents.toml` names the same prompts by the same cursor ids in a fork, so a fork child's inherited prompts keep their cursors and acknowledgement. On any other adapter a cursor belongs to the agent session that announced it, so inherited prompts carry none, and keep their acknowledgement only on an adapter with a declared fork-point dialect.
 
 ### Fork Points
 
@@ -204,7 +205,7 @@ An agent that sees the `subagents` client capability may create child sessions a
 
 ### Session Resume Capability Matrix
 
-`data/agents.toml` declares no per-agent overrides for `session/list`, `session/load`, `session/resume`, or `session/fork` itself, so every supported agent reports the same status: discovered at runtime from the agent's `initialize` reply. The one catalog declaration is the per-adapter `fork_point` dialect, which shapes how a `session/fork` at a message id is sent and reported (see [Fork Points](#fork-points)).
+`data/agents.toml` declares no per-agent overrides for `session/list`, `session/load`, `session/resume`, or `session/fork` itself, so every supported agent reports the same status: discovered at runtime from the agent's `initialize` reply. The catalog declarations are the per-adapter `fork_point` dialect, which shapes how a `session/fork` at a message id is sent and reported (see [Fork Points](#fork-points)), and `fork_keeps_cursors`, which keeps a fork child's inherited prompts nameable by their cursors (see [Session Cursors](#session-cursors)).
 
 "Discovered" means the runtime trusts the value advertised by the agent's `initialize` response. When an agent reports `false` (or omits the flag), the matching `POST /v1/sessions/{id}/{load,resume,fork}` route returns HTTP 501 `agent.unsupported_capability`, and the operator-facing alternative is to create a fresh session. The per-agent live behavior of these capabilities is captured in `docs/agents/{agent}.md`.
 

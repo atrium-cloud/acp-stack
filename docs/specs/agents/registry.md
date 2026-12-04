@@ -10,6 +10,7 @@ Registry entries describe:
 - whether the agent is headless-compatible
 - native command or adapter-backed command
 - optional `adapter.fork_point`, the `_meta` dialect the adapter reads a breakpoint fork point from when a prompt has no session cursor: `jetbrains-air`
+- optional `adapter.fork_keeps_cursors`, `true` when the adapter's session cursor ids name the same prompts in a fork, so a fork child's inherited prompts keep their cursors; defaults to `false`
 - optional `harness.acp_args`, used when the harness enters ACP mode through something other than an `acp` subcommand (e.g. a `--acp` flag)
     - must be non-empty; defaults to `["acp"]`
 - install steps and post-install executable checks
