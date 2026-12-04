@@ -599,9 +599,10 @@ impl AgentSupervisor {
         };
         let parent_target_id = parent.target_id.clone();
         let parent_session_id = parent_session_id.to_owned();
-        // Cursors stay with the session that announced them, so only a dialect can name an
-        // inherited prompt.
+        // An inherited prompt is named by a dialect, or by its cursor when the adapter
+        // declares its cursors valid in a fork.
         let dialect_forks_inherited = self.fork_point_dialect().await.is_some();
+        let keeps_cursors = self.fork_keeps_cursors().await;
         // Only the child row insert and its read-back propagate: once the agent
         // confirmed `session/fork`, a failed audit write must not drop the child row.
         let record = state
@@ -613,6 +614,7 @@ impl AgentSupervisor {
                     &parent_session_id,
                     held_through_prompt_id.as_deref(),
                     dialect_forks_inherited,
+                    keeps_cursors,
                 )?;
                 let payload = json!({
                     "target_id": &parent_target_id,

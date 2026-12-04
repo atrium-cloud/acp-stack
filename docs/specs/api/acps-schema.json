@@ -2522,6 +2522,11 @@
             "type": "boolean",
             "description": "Whether the native session file routes can read and write this harness's session store.",
             "default": false
+          },
+          "fork_keeps_cursors": {
+            "type": "boolean",
+            "description": "Catalog-declared: the launched adapter's session cursors name the same prompts\nin a fork, so a fork's inherited prompts keep theirs.",
+            "default": false
           }
         },
         "required": [
@@ -2535,7 +2540,8 @@
           "adapter_id",
           "adapter_version",
           "fork_point",
-          "native_session_files"
+          "native_session_files",
+          "fork_keeps_cursors"
         ],
         "description": "Our owned view of the `initialize` response. Mirrors the protocol shape\nbut is independent of the SDK's `AgentCapabilities` type so our\n`GET /v1/agent/capabilities` JSON contract stays stable across SDK\nminor-version churn."
       },

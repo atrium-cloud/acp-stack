@@ -103,6 +103,7 @@ pub(crate) fn adapter_spec(id: &str, install: InstallSet) -> AdapterSpec {
         sync_id: None,
         github: None,
         fork_point: Default::default(),
+        fork_keeps_cursors: false,
         install,
         archive: None,
         update: Default::default(),

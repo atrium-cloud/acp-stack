@@ -76,8 +76,11 @@ impl StateStore {
     /// Copies keep every column but the row id, the session id, and `seq`, so
     /// a carried payload still names the prompt row that recorded its turn.
     /// Copies take the child's own seqs, contiguous from 1 in log order. A
-    /// prompt copy carries no `cursor_id`, and keeps its acknowledgement only
-    /// when `dialect_forks_inherited` says the adapter can name it without one.
+    /// prompt copy keeps its `cursor_id` and acknowledgement when `keeps_cursors`
+    /// says the adapter's cursors hold in a fork. Otherwise it carries no
+    /// `cursor_id`, and keeps its acknowledgement only when
+    /// `dialect_forks_inherited` says the adapter can name it without one.
+    #[allow(clippy::too_many_arguments)]
     pub fn insert_forked_session(
         &self,
         target_id: &str,
@@ -86,6 +89,7 @@ impl StateStore {
         parent_session_id: &str,
         held_through_prompt_id: Option<&str>,
         dialect_forks_inherited: bool,
+        keeps_cursors: bool,
     ) -> Result<SessionRecord> {
         validate_json_payload(self.connection(), &record.metadata_json)?;
         let mut row = new_active_session_row(target_id, agent_session_id, record);
@@ -119,11 +123,12 @@ impl StateStore {
                     (id, session_id, created_at, updated_at, status, stop_reason,
                      error_code, error_message, prompt_json, message_id,
                      message_id_acknowledged, failure_class, failure_detail_json,
-                     agent_message_id)
+                     agent_message_id, cursor_id)
                 SELECT ?1, ?2, created_at, updated_at, status, stop_reason,
                        error_code, error_message, prompt_json, message_id,
-                       message_id_acknowledged AND ?4, failure_class, failure_detail_json,
-                       agent_message_id
+                       message_id_acknowledged AND (?4 OR ?5), failure_class,
+                       failure_detail_json, agent_message_id,
+                       CASE WHEN ?5 THEN cursor_id END
                 FROM prompts
                 WHERE id = ?3
                 "#,
@@ -134,7 +139,8 @@ impl StateStore {
                     prompt_id,
                     row.id,
                     parent_prompt_id,
-                    dialect_forks_inherited
+                    dialect_forks_inherited,
+                    keeps_cursors
                 ])?;
                 copied.push(("prompts", prompt_id, created_at));
             }

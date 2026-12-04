@@ -234,6 +234,7 @@ pub struct InstalledComponents {
     /// Catalog-declared fork-point dialect of the launched adapter. Native and
     /// registry-absent agents declare none and fork only at session cursors.
     pub fork_point: Option<ForkPointDialect>,
+    pub fork_keeps_cursors: bool,
 }
 
 impl InstalledComponents {
@@ -249,6 +250,7 @@ impl InstalledComponents {
                 // The catalog owns the dialect declaration, so a
                 // registry-unavailable launch has none.
                 fork_point: None,
+                fork_keeps_cursors: false,
             },
             None => Self::native(),
         }
@@ -259,6 +261,7 @@ impl InstalledComponents {
             adapter_id: None,
             steps: vec![STEP_INSTALL],
             fork_point: None,
+            fork_keeps_cursors: false,
         }
     }
 }
@@ -291,6 +294,10 @@ pub fn installed_components(
             .adapter
             .as_ref()
             .and_then(|adapter| adapter.fork_point),
+        fork_keeps_cursors: entry
+            .adapter
+            .as_ref()
+            .is_some_and(|adapter| adapter.fork_keeps_cursors),
     }
 }
 
@@ -390,6 +397,7 @@ provided_by = "adapter"
                 adapter_id: None,
                 steps: vec![STEP_INSTALL],
                 fork_point: None,
+                fork_keeps_cursors: false,
             }
         );
     }
@@ -403,6 +411,7 @@ provided_by = "adapter"
                 adapter_id: Some("split-acp".to_owned()),
                 steps: vec![STEP_HARNESS, STEP_ADAPTER],
                 fork_point: None,
+                fork_keeps_cursors: false,
             }
         );
     }
@@ -416,6 +425,7 @@ provided_by = "adapter"
                 adapter_id: Some("bundled-acp".to_owned()),
                 steps: vec![STEP_ADAPTER],
                 fork_point: None,
+                fork_keeps_cursors: false,
             }
         );
     }
@@ -444,6 +454,7 @@ provided_by = "adapter"
                 adapter_id: Some("custom-acp".to_owned()),
                 steps: vec![STEP_HARNESS, STEP_ADAPTER],
                 fork_point: None,
+                fork_keeps_cursors: false,
             }
         );
     }
@@ -473,6 +484,7 @@ provided_by = "adapter"
                 adapter_id: Some("split-acp".to_owned()),
                 steps: vec![STEP_ADAPTER],
                 fork_point: None,
+                fork_keeps_cursors: false,
             }
         );
     }

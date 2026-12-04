@@ -79,6 +79,9 @@ pub struct AdapterSpec {
     /// JetBrains AIR fork extension declare `jetbrains-air`.
     #[serde(default)]
     pub fork_point: Option<ForkPointDialect>,
+    /// The adapter's session cursor ids name the same prompts in a fork of the session.
+    #[serde(default)]
+    pub fork_keeps_cursors: bool,
     pub install: InstallSet,
     /// Layout of an archive a caller hands over, for an adapter whose install lanes have no
     /// `github` block. No install or update lane selects it on its own.

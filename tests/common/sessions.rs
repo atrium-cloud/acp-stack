@@ -23,11 +23,17 @@ pub const AIR_TURN_ANCHOR: &str = "msg_placebo_turn";
 /// honoring the JetBrains AIR fork extension, which is the only way acp-stack
 /// learns an adapter speaks that dialect.
 pub fn write_air_registry_override(home: &std::path::Path) {
+    write_adapter_registry_override(home, r#"fork_point = "jetbrains-air""#);
+}
+
+/// Registry override that declares the placebo a vendor adapter carrying `declaration`.
+pub fn write_adapter_registry_override(home: &std::path::Path, declaration: &str) {
     let registry_dir = home.join(".config").join("acp-stack");
     std::fs::create_dir_all(&registry_dir).expect("registry override dir");
     std::fs::write(
         registry_dir.join("agents.toml"),
-        r#"
+        format!(
+            r#"
 [[agents]]
 id = "placebo"
 name = "Placebo Agent"
@@ -37,7 +43,7 @@ support_doc = "docs/agents/placebo.md"
 
 [agents.adapter]
 id = "placebo-acp"
-fork_point = "jetbrains-air"
+{declaration}
 
 [agents.adapter.install.npm]
 package = "placebo-acp"
@@ -48,7 +54,8 @@ id = "placebo"
 
 [agents.harness.install]
 provided_by = "adapter"
-"#,
+"#
+        ),
     )
     .expect("write registry override");
 }

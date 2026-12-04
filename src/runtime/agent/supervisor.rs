@@ -758,6 +758,15 @@ impl AgentSupervisor {
             .and_then(|capabilities| capabilities.fork_point)
     }
 
+    /// Whether the running agent's catalog entry declares `fork_keeps_cursors`.
+    pub async fn fork_keeps_cursors(&self) -> bool {
+        self.capabilities
+            .read()
+            .await
+            .as_ref()
+            .is_some_and(|capabilities| capabilities.fork_keeps_cursors)
+    }
+
     /// Snapshot the supervisor for status handlers.
     pub async fn snapshot(&self) -> AgentSnapshot {
         let state_label = {

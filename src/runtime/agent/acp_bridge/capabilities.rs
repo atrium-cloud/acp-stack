@@ -55,6 +55,10 @@ pub struct AgentCapabilitiesDto {
     /// Whether the native session file routes can read and write this harness's session store.
     #[serde(default)]
     pub native_session_files: bool,
+    /// Catalog-declared: the launched adapter's session cursors name the same prompts
+    /// in a fork, so a fork's inherited prompts keep theirs.
+    #[serde(default)]
+    pub fork_keeps_cursors: bool,
 }
 
 /// A configured MCP server left out of one session open, and why. Recorded per
@@ -147,6 +151,7 @@ impl AgentCapabilitiesDto {
         self.adapter_version = version_for(STEP_ADAPTER);
         self.adapter_id = components.adapter_id.clone();
         self.fork_point = components.fork_point;
+        self.fork_keeps_cursors = components.fork_keeps_cursors;
     }
 
     pub fn to_json(&self) -> Result<String> {
@@ -377,6 +382,7 @@ impl AgentCapabilitiesDto {
             adapter_version: None,
             fork_point: None,
             native_session_files: false,
+            fork_keeps_cursors: false,
         })
     }
 }
@@ -401,6 +407,7 @@ mod tests {
             adapter_version: None,
             fork_point: None,
             native_session_files: false,
+            fork_keeps_cursors: false,
         }
     }
 
@@ -430,6 +437,7 @@ mod tests {
             adapter_id: Some(adapter_id.to_owned()),
             steps: steps.to_vec(),
             fork_point: None,
+            fork_keeps_cursors: false,
         }
     }
 
@@ -438,6 +446,7 @@ mod tests {
             adapter_id: Some(adapter_id.to_owned()),
             steps: vec![STEP_ADAPTER],
             fork_point: Some(ForkPointDialect::JetbrainsAir),
+            fork_keeps_cursors: false,
         }
     }
 
@@ -446,6 +455,7 @@ mod tests {
             adapter_id: None,
             steps: vec![STEP_INSTALL],
             fork_point: None,
+            fork_keeps_cursors: false,
         }
     }
 
@@ -700,6 +710,7 @@ mod tests {
             adapter_version: None,
             fork_point: None,
             native_session_files: false,
+            fork_keeps_cursors: false,
         };
         assert!(!no_mcp_key.advertises_mcp_support());
     }

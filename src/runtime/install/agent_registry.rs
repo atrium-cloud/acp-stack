@@ -494,6 +494,7 @@ pub fn adapter_spec_from_override(
         // An operator override names a local binary, not a catalog adapter, so
         // it declares no dialect and forks only at session cursors.
         fork_point: None,
+        fork_keeps_cursors: false,
         install: InstallSet {
             provided_by: None,
             shell: override_config

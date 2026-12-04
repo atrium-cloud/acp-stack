@@ -15,7 +15,7 @@ use acp_stack::secrets::SecretStore;
 use acp_stack::state::{NewPermissionRequest, NewPromptRecord, NewSessionRecord};
 use common::sessions::{
     AIR_TURN_ANCHOR, Harness, admin_bearer, create_session, http, session_bearer,
-    write_air_registry_override,
+    write_adapter_registry_override, write_air_registry_override,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -1331,8 +1331,8 @@ async fn a_breakpoint_fork_names_the_cursor_the_agent_announced_for_the_prompt()
 }
 
 /// pi-acp announces a prompt's cursor once the turn's output is out, just before it
-/// answers the prompt. Its cursors stay with the session that announced them, and it
-/// declares no dialect, so a fork's inherited prompts cannot be named.
+/// answers the prompt. Without a `fork_keeps_cursors` declaration or a dialect, a fork's
+/// inherited prompts cannot be named.
 #[tokio::test]
 async fn a_cursor_announced_as_the_turn_settles_names_its_prompt() {
     let record = tempfile::tempdir().expect("record dir");
@@ -1422,6 +1422,44 @@ async fn an_inherited_prompt_forks_at_the_air_point() {
         [
             fork_keys(None, None),
             fork_keys(None, Some(AIR_TURN_ANCHOR))
+        ]
+    );
+}
+
+/// An adapter declaring `fork_keeps_cursors` is named an inherited prompt by the
+/// cursor its parent recorded, through any depth of forks.
+#[tokio::test]
+async fn an_inherited_prompt_forks_at_its_kept_cursor() {
+    let home = tempfile::tempdir().expect("home");
+    let record_path = home.path().join("forks.jsonl");
+    write_adapter_registry_override(home.path(), "fork_keeps_cursors = true");
+    let harness = Harness::spawn_with_and_home(
+        |config| {
+            config.agent.args.extend([
+                "--agent-message-id".to_owned(),
+                TURN_MESSAGE_ID.to_owned(),
+                "--announce-fork-cursors".to_owned(),
+                "--fork-record".to_owned(),
+                record_path.display().to_string(),
+            ]);
+        },
+        home.path().to_path_buf(),
+    )
+    .await;
+    let session_id = create_session(&harness).await;
+    submit_and_settle_ids(&harness, &session_id, "first turn").await;
+    let (_, second_message_id) = submit_and_settle_ids(&harness, &session_id, "second turn").await;
+    let (_, third_message_id) = submit_and_settle_ids(&harness, &session_id, "third turn").await;
+
+    let child_id = fork_at(&harness, &session_id, None).await;
+    let grandchild_id = fork_at(&harness, &child_id, Some(&third_message_id)).await;
+    fork_at(&harness, &grandchild_id, Some(&second_message_id)).await;
+    assert_eq!(
+        recorded_forks(&record_path),
+        [
+            fork_keys(None, None),
+            fork_keys(Some("cursor_prompt_3"), None),
+            fork_keys(Some("cursor_prompt_2"), None),
         ]
     );
 }

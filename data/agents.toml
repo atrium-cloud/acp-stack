@@ -157,6 +157,9 @@ testflight_expect_fs = ".acp-stack-testflight.txt"
 [agents.adapter]
 id = "pi-acp"
 github = "atrium-cloud/pi-acp"
+# Cursor ids derive from Pi's entry ids, which a fork's session file keeps, so they name
+# the same prompts in a fork.
+fork_keeps_cursors = true
 
 [agents.adapter.install.shell]
 script = '''
