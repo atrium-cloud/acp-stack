@@ -1464,6 +1464,61 @@ async fn an_inherited_prompt_forks_at_its_kept_cursor() {
     );
 }
 
+/// A cursor id the agent returns on its `session/prompt` response needs no anchor, so a
+/// session's first prompt and the first prompt after a re-attach are breakpoints.
+#[tokio::test]
+async fn a_cursor_returned_on_the_prompt_response_names_its_prompt() {
+    let record = tempfile::tempdir().expect("record dir");
+    let record_path = record.path().join("forks.jsonl");
+    let harness = Harness::spawn_with(|config| {
+        config.agent.args.extend([
+            "--response-cursor-ids".to_owned(),
+            "--fork-record".to_owned(),
+            record_path.display().to_string(),
+        ]);
+    })
+    .await;
+    let session_id = create_session(&harness).await;
+    let (first_prompt_id, first_message_id) =
+        submit_and_settle_ids(&harness, &session_id, "first turn").await;
+    let resumed = http()
+        .post(format!(
+            "{}/v1/sessions/{}/resume",
+            harness.base_url, session_id
+        ))
+        .header("Authorization", session_bearer())
+        .json(&json!({}))
+        .send()
+        .await
+        .expect("resume");
+    assert_eq!(resumed.status(), StatusCode::OK);
+    let (second_prompt_id, second_message_id) =
+        submit_and_settle_ids(&harness, &session_id, "turn after resume").await;
+    assert_eq!(
+        prompt_cursor_ids(&harness, &[first_prompt_id, second_prompt_id]).await,
+        [
+            Some("cursor_prompt_1".to_owned()),
+            Some("cursor_prompt_2".to_owned())
+        ]
+    );
+    let first = {
+        let session_id = session_id.clone();
+        harness
+            .state
+            .read(move |store| store.get_prompt_by_message_id(&session_id, &first_message_id))
+            .await
+            .expect("first prompt lookup")
+            .expect("first prompt exists")
+    };
+    assert!(first.message_id_acknowledged);
+
+    fork_at(&harness, &session_id, Some(&second_message_id)).await;
+    assert_eq!(
+        recorded_forks(&record_path),
+        [fork_keys(Some("cursor_prompt_2"), None)]
+    );
+}
+
 #[tokio::test]
 async fn a_rejected_cursor_is_retried_at_the_air_point_and_dropped() {
     let home = tempfile::tempdir().expect("home");

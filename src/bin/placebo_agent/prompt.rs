@@ -475,7 +475,10 @@ async fn finish_prompt(
     // count instead; the two modes never run in the same process.
     let (stop_reason, fields) = {
         let mut state = state.lock().await;
-        let fields = ResponseFields::from_args(&state.args);
+        let fields = ResponseFields {
+            cursor_id: state.response_cursor_id(request.session_id.0.as_ref()),
+            ..ResponseFields::from_args(&state.args)
+        };
         let stop_reason = if state
             .cancelled_sessions
             .remove(request.session_id.0.as_ref())
@@ -492,12 +495,15 @@ async fn finish_prompt(
 /// The optional parts of a `PromptResponse`, fixed per process by the CLI flags.
 struct ResponseFields {
     usage: Option<Usage>,
+    /// `--response-cursor-ids`, carried as `_meta.acpStack.promptCursorId`.
+    cursor_id: Option<String>,
 }
 
 impl ResponseFields {
     fn from_args(args: &AcpArgs) -> Self {
         Self {
             usage: args.prompt_usage.clone(),
+            cursor_id: None,
         }
     }
 }
@@ -507,7 +513,19 @@ fn respond_to_prompt(
     stop_reason: StopReason,
     fields: ResponseFields,
 ) -> agent_client_protocol::Result<()> {
-    responder.respond(PromptResponse::new(stop_reason).usage(fields.usage))
+    let meta = fields.cursor_id.map(|cursor_id| {
+        let mut meta = serde_json::Map::new();
+        meta.insert(
+            "acpStack".to_owned(),
+            serde_json::json!({ "promptCursorId": cursor_id }),
+        );
+        meta
+    });
+    responder.respond(
+        PromptResponse::new(stop_reason)
+            .usage(fields.usage)
+            .meta(meta),
+    )
 }
 
 fn prompt_contains_testflight_marker(request: &PromptRequest) -> bool {

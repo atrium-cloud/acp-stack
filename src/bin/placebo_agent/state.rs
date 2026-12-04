@@ -92,6 +92,14 @@ impl PlaceboState {
         .then(|| format!("{FORK_CURSOR_PREFIX}{ordinal}"))
     }
 
+    /// `--response-cursor-ids`: the cursor id of the session's latest prompt.
+    pub(crate) fn response_cursor_id(&self, session_id: &str) -> Option<String> {
+        let ordinal = self.prompt_counts.get(session_id)?;
+        self.args
+            .response_cursor_ids
+            .then(|| format!("{FORK_CURSOR_PREFIX}{ordinal}"))
+    }
+
     /// A session's effective mode across both wire lanes: a `mode` config option
     /// applied via `session/set_config_option`, else a native mode applied via
     /// `session/set_mode`, else the advertised native current. `None` when neither

@@ -44,6 +44,9 @@ const MESSAGE_ID_META_KEY: &str = "messageId";
 /// records, so a client can match the event against the id it got back from
 /// `POST /v1/sessions/{id}/prompt`.
 const PROMPT_ID_META_KEY: &str = "promptId";
+/// `_meta.acpStack` key on a `session/prompt` response naming the session cursor
+/// before that prompt.
+const PROMPT_CURSOR_ID_META_KEY: &str = "promptCursorId";
 
 /// `_meta` namespace of the JetBrains AIR fork extension, the fork-point key the
 /// vendor adapters (`claude-agent-acp`, `codex-acp`) read. `jetbrains` owns the
@@ -519,6 +522,15 @@ pub fn air_fork_point_message_id(meta: Option<&Meta>) -> Option<&str> {
         return None;
     }
     fork.get(MESSAGE_ID_META_KEY)?.as_str()
+}
+
+/// The session cursor id an agent returned on its `session/prompt` response.
+pub fn prompt_response_cursor_id(meta: Option<&Meta>) -> Option<&str> {
+    meta?
+        .get(ACP_STACK_META_KEY)?
+        .get(PROMPT_CURSOR_ID_META_KEY)?
+        .as_str()
+        .filter(|cursor_id| !cursor_id.is_empty())
 }
 
 /// Serialize one accepted prompt content block as an ACP `session/update`

@@ -144,11 +144,16 @@ impl AgentSupervisor {
             // Taken on every outcome: a failed or cancelled turn leaves no anchor, and its
             // ids must not be recorded as the next turn's.
             let anchors = bridge.take_turn_anchors(&agent_session_id_owned).await;
-            if let Outcome::Settled(Ok(_)) = &outcome {
+            if let Outcome::Settled(Ok(response)) = &outcome {
+                // The agent can name the prompt's cursor on its response, which needs no
+                // anchor; otherwise the cursor it announced for this turn names it.
+                let cursor_id = prompt_response_cursor_id(response.meta.as_ref())
+                    .map(str::to_owned)
+                    .or(anchors.fork_cursor_id);
                 // A cursor confirms the point before this prompt is forkable. On the AIR
                 // dialect the fork point comes from the anchor recorded below, so a settled
                 // turn is the acknowledgement there.
-                let acknowledged = anchors.fork_cursor_id.is_some()
+                let acknowledged = cursor_id.is_some()
                     || fork_point_dialect == Some(ForkPointDialect::JetbrainsAir);
                 if acknowledged {
                     let acknowledged_prompt_id = prompt_id_owned.clone();
@@ -188,7 +193,7 @@ impl AgentSupervisor {
                         );
                     }
                 }
-                if let Some(cursor_id) = anchors.fork_cursor_id {
+                if let Some(cursor_id) = cursor_id {
                     let cursor_prompt_id = prompt_id_owned.clone();
                     if let Err(err) = state_clone
                         .write(move |store| {

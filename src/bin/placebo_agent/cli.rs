@@ -106,6 +106,10 @@ pub(crate) struct AcpArgs {
     /// gets none.
     #[arg(long)]
     pub(crate) cursorless_prompt: Option<u64>,
+    /// Return every prompt's cursor id, first prompt included, on its response as
+    /// `_meta.acpStack.promptCursorId`, the way pi-acp does.
+    #[arg(long)]
+    pub(crate) response_cursor_ids: bool,
     /// Answer every `session/fork` that names a `cursorId` with `invalidParams`, the way an
     /// adapter that no longer holds the cursor does.
     #[arg(long)]

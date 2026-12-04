@@ -70,9 +70,9 @@ pub(crate) use self::spawn::workload_process_path;
 
 pub use crate::runtime::agent::acp_codec::{
     PendingSessionUpdates, air_fork_point_message_id, air_fork_point_meta,
-    session_config_id_for_value, session_config_values, session_mode_selection_for_value,
-    session_mode_values, session_model_selection_for_value, session_model_values,
-    user_prompt_chunk_payload,
+    prompt_response_cursor_id, session_config_id_for_value, session_config_values,
+    session_mode_selection_for_value, session_mode_values, session_model_selection_for_value,
+    session_model_values, user_prompt_chunk_payload,
 };
 pub use crate::runtime::agent::acp_terminal::TerminalCommandLog;
 pub use crate::runtime::agent::session_changes::SessionChangesHandle;
