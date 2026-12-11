@@ -630,9 +630,6 @@ pub enum StackError {
     #[error("invalid skill source `{source_id}`")]
     SkillInstallInvalidSource { source_id: String },
 
-    #[error("skill source `{source_id}` is not available")]
-    SkillInstallSourceMissing { source_id: String },
-
     #[error("invalid skill name `{name}`")]
     SkillInstallInvalidName { name: String },
 

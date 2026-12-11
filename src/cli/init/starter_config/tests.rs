@@ -323,9 +323,8 @@ fn run_environment_configuration(
     args: &mut InitArgs,
 ) -> Result<()> {
     let registry = RegistryCatalog::load_embedded().expect("registry");
-    let skill_catalog = SkillCatalog::load_embedded().expect("skill catalog");
     prompt::with_hosted_driver(driver, || {
-        prompt_environment_configuration_if_needed(args, &registry, &skill_catalog)
+        prompt_environment_configuration_if_needed(args, &registry)
     })
 }
 
@@ -366,23 +365,6 @@ fn standard_setup_decline_all_enables_nothing() {
 }
 
 #[test]
-fn standard_setup_adds_essential_skills_for_skills_capable_agent() {
-    let driver = Arc::new(ScriptedPromptDriver::new(
-        vec![Some(0)],
-        vec![false, false, true, false],
-    ));
-    let mut args = parse_init_args(&["--agent", "opencode"]);
-
-    run_environment_configuration(driver, &mut args).expect("standard setup");
-
-    assert!(args.essential_skills);
-    assert!(args.skills_source.is_none());
-    assert!(args.skills.is_empty());
-    assert!(!args.prompt_skills);
-    assert!(args.prompt_data_sources.is_empty());
-}
-
-#[test]
 fn standard_setup_keeps_explicit_skill_flags() {
     let driver = Arc::new(ScriptedPromptDriver::new(
         vec![Some(0)],
@@ -392,16 +374,15 @@ fn standard_setup_keeps_explicit_skill_flags() {
         "--agent",
         "opencode",
         "--skills-source",
-        "anthropic",
+        "github:example",
         "--skills",
         "docx",
     ]);
 
     run_environment_configuration(driver, &mut args).expect("standard setup");
 
-    assert_eq!(args.skills_source.as_deref(), Some("anthropic"));
+    assert_eq!(args.skills_source.as_deref(), Some("github:example"));
     assert_eq!(args.skills, ["docx"]);
-    assert!(!args.essential_skills);
 }
 
 // Advanced Setup (path index 1): `placebo` is absent from the embedded registry, so the
@@ -718,21 +699,21 @@ fn structured_declarations_rejected_for_existing_config() {
 // A declared-but-unsatisfiable skills install is a hard error; the wizard gates the offer
 // instead, and silently skipping a hosted declaration would be worse.
 #[test]
-fn essential_skills_declaration_fails_for_agent_without_skills_support() {
+fn explicit_skills_declaration_fails_for_agent_without_skills_support() {
     let home = tempdir().expect("tempdir");
-    let mut args = parse_init_args(&["--agent", "placebo"]);
-    args.essential_skills = true;
+    let args = parse_init_args(&[
+        "--agent",
+        "placebo",
+        "--skills-source",
+        "github:example",
+        "--skills",
+        "docx",
+    ]);
     let config = starter_config_from_args(&args);
     let registry = RegistryCatalog::load_embedded().expect("registry");
-    let skill_catalog = SkillCatalog::load_embedded().expect("skill catalog");
-    let error = super::super::skills::resolve_skill_install_plan(
-        &args,
-        home.path(),
-        &config,
-        &registry,
-        &skill_catalog,
-    )
-    .expect_err("essential skills for a non-skills agent must fail");
+    let error =
+        super::super::skills::resolve_skill_install_plan(&args, home.path(), &config, &registry)
+            .expect_err("skills for a non-skills agent must fail");
     assert!(matches!(error, StackError::SkillInstallFailed { .. }));
 }
 

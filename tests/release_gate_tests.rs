@@ -365,10 +365,6 @@ fn release_workflow_runs_acceptance_gate() {
         workflow.contains("cargo check --no-default-features --bin acps --locked"),
         "release workflow must compile the dev-build feature set"
     );
-    assert!(
-        workflow.contains("cargo run --features dev-tools --bin sync-skills-catalog -- --check"),
-        "release workflow must check the skills catalog snapshot"
-    );
     // Browser Use script changes are gated by the unfiltered trigger, which runs this
     // suite's wrapper self-test on every push and PR.
 }

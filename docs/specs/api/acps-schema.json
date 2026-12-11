@@ -1406,7 +1406,7 @@
         "properties": {
           "source": {
             "type": "string",
-            "description": "Catalog alias, configured user alias, or `github:<owner>[/<repo>]`."
+            "description": "Configured user alias or `github:<owner>[/<repo>]`."
           }
         },
         "required": [
@@ -1429,14 +1429,14 @@
         "properties": {
           "source": {
             "type": "string",
-            "description": "Catalog alias, a configured user alias, or `github:<owner>[/<repo>]`."
+            "description": "Configured user alias or `github:<owner>[/<repo>]`."
           },
           "skills": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Skill selectors; comma-separated values in an entry are also accepted.",
+            "description": "Skill names; comma-separated values in an entry are also accepted.",
             "default": []
           }
         },
@@ -1705,13 +1705,6 @@
             },
             "description": "Both-or-neither with `skills_source`.",
             "default": []
-          },
-          "essential_skills": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Conflicts with `skills_source` / `skills`."
           },
           "deps": {
             "type": "array",
@@ -7393,10 +7386,6 @@
           "branch": {
             "type": "string"
           },
-          "catalog": {
-            "type": "boolean",
-            "description": "True for the curated catalog; false for user/ad-hoc sources."
-          },
           "trusted": {
             "type": "boolean"
           },
@@ -7411,7 +7400,6 @@
           "id",
           "repo",
           "branch",
-          "catalog",
           "trusted",
           "skills"
         ]
@@ -7526,7 +7514,7 @@
           "sources": {
             "type": "array",
             "items": {
-              "$ref": "#/$defs/response/SkillCatalogSourceJson"
+              "$ref": "#/$defs/response/ConfiguredSkillSourceJson"
             }
           }
         },
@@ -7534,7 +7522,7 @@
           "sources"
         ]
       },
-      "SkillCatalogSourceJson": {
+      "ConfiguredSkillSourceJson": {
         "type": "object",
         "properties": {
           "id": {
@@ -7550,26 +7538,8 @@
             "type": "string",
             "description": "`owner/repo`, the GitHub source of the skills."
           },
-          "catalog": {
-            "type": "boolean",
-            "description": "True for the embedded curated catalog; false for user-declared sources."
-          },
           "trusted": {
             "type": "boolean"
-          },
-          "skills": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Selectors accepted by `add` (indexed catalog sources only; empty for\nuser sources, where `source get` enumerates those live)."
-          },
-          "essential": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Subset of `skills` installed by the Standard Setup essentials step."
           }
         },
         "required": [
@@ -7577,10 +7547,7 @@
           "alias",
           "name",
           "repo",
-          "catalog",
-          "trusted",
-          "skills",
-          "essential"
+          "trusted"
         ]
       },
       "SkillsListResponse": {
@@ -9975,7 +9942,7 @@
       },
       "SkillsConfig": {
         "type": "object",
-        "description": "User-declared Agent Skills sources (managed via `acps skills source add`),\nlayered alongside the embedded curated catalog. Unlike the catalog these\nare operator-supplied and untrusted by default.",
+        "description": "User-declared Agent Skills sources (managed via `acps skills source add`).\nThese operator-supplied sources are untrusted by default.",
         "properties": {
           "sources": {
             "type": "array",

@@ -49,7 +49,6 @@ pub(super) fn error_code(err: &StackError) -> Option<&'static str> {
         AgentCheckStale => "agent.check_stale",
         RegistryLoad { .. } => "agent.registry_load_failed",
         SkillInstallInvalidSource { .. } => "agent.skill_install_invalid_source",
-        SkillInstallSourceMissing { .. } => "agent.skill_install_source_missing",
         SkillInstallInvalidName { .. } => "agent.skill_install_invalid_name",
         SkillInstallSkillMissing { .. } => "agent.skill_install_missing_skill",
         SkillInstallTargetConflict { .. } => "agent.skill_install_target_conflict",
@@ -141,9 +140,6 @@ pub(super) fn public_message(err: &StackError) -> Option<String> {
         // Reasons name override-file paths and I/O sources at the call sites.
         RegistryLoad { .. } => "agent registry could not be loaded".to_owned(),
         SkillInstallInvalidSource { source_id } => format!("invalid skill source `{source_id}`"),
-        SkillInstallSourceMissing { source_id } => {
-            format!("skill source `{source_id}` is not available")
-        }
         SkillInstallInvalidName { name } => format!("invalid skill name `{name}`"),
         SkillInstallSkillMissing { source_id, skill } => {
             format!("skill `{skill}` was not found in source `{source_id}`")
@@ -253,7 +249,6 @@ pub(super) fn http_status(err: &StackError) -> Option<StatusCode> {
         | InitStepPanicked { .. }
         | DepsApplyFailed { .. }
         | RegistryLoad { .. }
-        | SkillInstallSourceMissing { .. }
         | SkillInstallFailed { .. }
         | AgentInstallAllPathsFailed { .. }
         | AgentBinaryInspect { .. }

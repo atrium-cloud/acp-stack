@@ -6,109 +6,49 @@ use super::*;
 /// off the async runtime.
 pub fn inspect_source(source: &ResolvedSkillSource) -> Result<Vec<SkillMetadata>> {
     let (_tempdir, archive_root) = fetch_and_extract_source(source)?;
-    discover_source_skills(source, &archive_root)
+    discover_source_skills(&archive_root)
 }
 
 /// Enumerate installable skills from an already-extracted archive.
-pub fn discover_source_skills(
-    source: &ResolvedSkillSource,
-    archive_root: &Path,
-) -> Result<Vec<SkillMetadata>> {
+pub fn discover_source_skills(archive_root: &Path) -> Result<Vec<SkillMetadata>> {
     let mut skills = Vec::new();
-    if source.catalog_managed {
-        for skill in &source.indexed_skills {
-            validate_registry_relative_path(&skill.path)?;
-            let candidate = archive_root.join(&skill.path);
-            // These checks MUST mirror `find_skill_dir`, or `get` would offer a skill that `add`
-            // cannot install.
-            if let Err(error) = validate_skill_candidate(&candidate, &skill.selector) {
-                tracing::warn!(
-                    skill = %skill.selector,
-                    %error,
-                    "skipping catalog skill with an unsafe source path"
-                );
-                continue;
-            }
-            match read_skill_descriptor(&candidate.join(SKILL_DESCRIPTOR)) {
-                Ok(descriptor) if descriptor.name == skill.name => {
-                    skills.push(SkillMetadata {
-                        selector: skill.selector.clone(),
-                        name: skill.name.clone(),
-                        description: descriptor.description,
-                        path: skill.path.clone(),
-                    });
-                }
-                Ok(descriptor) => {
-                    tracing::warn!(
-                        skill = %skill.selector,
-                        index_name = %skill.name,
-                        descriptor_name = %descriptor.name,
-                        "skipping catalog skill whose descriptor name disagrees with the index"
-                    );
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        skill = %skill.selector,
-                        %error,
-                        "skipping catalog skill with an unreadable descriptor"
-                    );
-                }
-            }
+    let base = archive_root.join(CUSTOM_SKILLS_DIRECTORY);
+    let entries = match std::fs::read_dir(&base) {
+        Ok(entries) => entries,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(skills),
+        Err(source) => {
+            return Err(skill_io_err("read source directory", &base, source));
         }
-    } else {
-        for directory in source
-            .directories
-            .iter()
-            .filter(|directory| directory.installable)
-        {
-            validate_registry_relative_path(&directory.path)?;
-            let base = archive_root.join(&directory.path);
-            let entries = match std::fs::read_dir(&base) {
-                Ok(entries) => entries,
-                Err(source) if source.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(source) => {
-                    return Err(skill_io_err("read source directory", &base, source));
-                }
-            };
-            for entry in entries {
-                let entry = entry
-                    .map_err(|source| skill_io_err("read source directory entry", &base, source))?;
-                let leaf = entry.file_name().to_string_lossy().into_owned();
-                if validate_skill_name(&leaf).is_err() {
-                    continue;
-                }
-                let descriptor = entry.path().join(SKILL_DESCRIPTOR);
-                let Ok(metadata) = std::fs::symlink_metadata(&descriptor) else {
-                    continue;
-                };
-                if metadata.file_type().is_symlink() || !metadata.is_file() {
-                    continue;
-                }
-                // `add` accepts any regular descriptor, so a malformed `SKILL.md` degrades to the
-                // leaf name here instead of failing the listing.
-                let descriptor = read_skill_descriptor(&descriptor).ok();
-                skills.push(SkillMetadata {
-                    selector: leaf.clone(),
-                    name: descriptor
-                        .as_ref()
-                        .map(|descriptor| descriptor.name.clone())
-                        .unwrap_or_else(|| leaf.clone()),
-                    description: descriptor.and_then(|descriptor| descriptor.description),
-                    path: format!("{}/{leaf}", directory.path.trim_end_matches('/')),
-                });
-            }
+    };
+    for entry in entries {
+        let entry =
+            entry.map_err(|source| skill_io_err("read source directory entry", &base, source))?;
+        let leaf = entry.file_name().to_string_lossy().into_owned();
+        if validate_skill_name(&leaf).is_err() {
+            continue;
         }
+        let descriptor = entry.path().join(SKILL_DESCRIPTOR);
+        let Ok(metadata) = std::fs::symlink_metadata(&descriptor) else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            continue;
+        }
+        // `add` accepts any regular descriptor, so a malformed `SKILL.md` degrades to the
+        // leaf name here instead of failing the listing.
+        let descriptor = read_skill_descriptor(&descriptor).ok();
+        skills.push(SkillMetadata {
+            selector: leaf.clone(),
+            name: descriptor
+                .as_ref()
+                .map(|descriptor| descriptor.name.clone())
+                .unwrap_or_else(|| leaf.clone()),
+            description: descriptor.and_then(|descriptor| descriptor.description),
+            path: format!("{CUSTOM_SKILLS_DIRECTORY}/{leaf}"),
+        });
     }
     skills.sort_by(|left, right| left.selector.cmp(&right.selector));
     Ok(skills)
-}
-
-pub(super) fn source_archive_reference(source: &ResolvedSkillSource) -> &str {
-    source
-        .verified_commit
-        .as_deref()
-        .or(source.indexed_commit.as_deref())
-        .unwrap_or(source.branch.as_str())
 }
 
 /// How a skill-tree walk treats entries it did not expect.
@@ -280,42 +220,9 @@ pub(super) fn find_skill_dir(
     archive_root: &Path,
     selector: &str,
 ) -> Result<(String, PathBuf)> {
-    if source.catalog_managed {
-        let skill = source
-            .indexed_skills
-            .iter()
-            .find(|skill| skill.selector == selector)
-            .ok_or_else(|| StackError::SkillInstallSkillMissing {
-                source_id: source.id.clone(),
-                skill: selector.to_owned(),
-            })?;
-        validate_registry_relative_path(&skill.path)?;
-        let candidate = archive_root.join(&skill.path);
-        validate_skill_candidate(&candidate, selector)?;
-        let descriptor_name = skill_descriptor_name(&candidate.join(SKILL_DESCRIPTOR))?;
-        if descriptor_name != skill.name {
-            return Err(StackError::SkillInstallFailed {
-                reason: format!(
-                    "skill selector `{selector}` expected frontmatter name `{}` but archive declared `{descriptor_name}`",
-                    skill.name
-                ),
-            });
-        }
-        return Ok((skill.name.clone(), candidate));
-    }
-
     validate_skill_name(selector)?;
-    for directory in source
-        .directories
-        .iter()
-        .filter(|directory| directory.installable)
-    {
-        validate_registry_relative_path(&directory.path)?;
-        let base = archive_root.join(&directory.path);
-        let candidate = base.join(selector);
-        if !candidate.exists() {
-            continue;
-        }
+    let candidate = archive_root.join(CUSTOM_SKILLS_DIRECTORY).join(selector);
+    if candidate.exists() {
         validate_skill_candidate(&candidate, selector)?;
         return Ok((selector.to_owned(), candidate));
     }
@@ -342,27 +249,6 @@ fn validate_skill_candidate(candidate: &Path, selector: &str) -> Result<()> {
         });
     }
     Ok(())
-}
-
-pub(super) fn install_name_for_selector<'a>(
-    source: &'a ResolvedSkillSource,
-    selector: &'a str,
-) -> Option<&'a str> {
-    if source.catalog_managed {
-        source
-            .indexed_skills
-            .iter()
-            .find(|skill| skill.selector == selector)
-            .map(|skill| skill.name.as_str())
-    } else if validate_skill_name(selector).is_ok() {
-        Some(selector)
-    } else {
-        None
-    }
-}
-
-fn skill_descriptor_name(descriptor: &Path) -> Result<String> {
-    Ok(read_skill_descriptor(descriptor)?.name)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

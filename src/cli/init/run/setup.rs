@@ -6,7 +6,6 @@ pub(super) struct InitBase {
     pub(super) config_path: PathBuf,
     pub(super) state_path: PathBuf,
     pub(super) registry: RegistryCatalog,
-    pub(super) skill_catalog: SkillCatalog,
     pub(super) creating_config: bool,
     pub(super) imported_config: bool,
     pub(super) native_config_provider_preapplied: bool,
@@ -86,9 +85,8 @@ pub(super) fn prepare_init_base(
             AgentSelection::Custom(spec) => custom_agent_spec = Some(spec),
         }
     }
-    let skill_catalog = SkillCatalog::load_embedded()?;
     if creating_config && !args.resume {
-        prompt_environment_configuration_if_needed(args, &registry, &skill_catalog)?;
+        prompt_environment_configuration_if_needed(args, &registry)?;
     }
     // Names reach `config.agent.env` only after the store verifies them below, so a failed run
     // never persists an unresolved ref.
@@ -198,7 +196,6 @@ pub(super) fn prepare_init_base(
         config_path,
         state_path,
         registry,
-        skill_catalog,
         creating_config,
         imported_config,
         native_config_provider_preapplied,

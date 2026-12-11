@@ -13,43 +13,10 @@ pub(crate) fn user_source(alias: &str, github: &str, branch: &str) -> UserSkillS
 pub(crate) fn source() -> ResolvedSkillSource {
     ResolvedSkillSource {
         id: "openai-skills".to_owned(),
-        name: "OpenAI Agent Skills".to_owned(),
         owner: "openai".to_owned(),
         repo: "skills".to_owned(),
         url: "https://github.com/openai/skills".to_owned(),
         branch: "main".to_owned(),
-        verified_commit: None,
-        indexed_commit: None,
-        descriptor: SKILL_DESCRIPTOR.to_owned(),
-        catalog_managed: false,
-        directories: vec![
-            ResolvedSkillDirectory {
-                path: "skills/.system".to_owned(),
-                installable: false,
-            },
-            ResolvedSkillDirectory {
-                path: "skills/.curated".to_owned(),
-                installable: true,
-            },
-        ],
-        indexed_skills: Vec::new(),
-    }
-}
-
-pub(crate) fn catalog_source(skills: Vec<CatalogSkill>) -> ResolvedSkillSource {
-    ResolvedSkillSource {
-        id: "openai-plugins".to_owned(),
-        name: "OpenAI Plugin Skills".to_owned(),
-        owner: "openai".to_owned(),
-        repo: "plugins".to_owned(),
-        url: "https://github.com/openai/plugins".to_owned(),
-        branch: "main".to_owned(),
-        verified_commit: None,
-        indexed_commit: None,
-        descriptor: SKILL_DESCRIPTOR.to_owned(),
-        catalog_managed: true,
-        directories: Vec::new(),
-        indexed_skills: skills,
     }
 }
 
@@ -69,7 +36,7 @@ pub(crate) fn write_installed_skill(root: &Path, name: &str, descriptor: &str) {
     std::fs::write(skill_dir.join(MANAGED_SKILL_MARKER), "test-source\n").expect("marker");
 }
 
-pub(crate) fn write_catalog_skill(root: &Path, path: &str, name: &str) {
+pub(crate) fn write_skill_with_frontmatter(root: &Path, path: &str, name: &str) {
     let skill_dir = root.join(path);
     std::fs::create_dir_all(&skill_dir).expect("skill dir");
     std::fs::write(

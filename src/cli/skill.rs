@@ -24,12 +24,11 @@ const SOURCE_REMOVE_PATH: &str = "/v1/agent/skills/sources/remove";
 pub enum SkillCommand {
     /// List Agent Skills installed for the active agent.
     List(SkillReadArgs),
-    /// Browse the built-in catalog of installable skill sources.
+    /// List configured Agent Skills sources.
     Catalog(SkillReadArgs),
-    /// Install skills from a catalog source, a configured alias, or
-    /// `github:<owner>[/<repo>]`.
+    /// Install skills from a configured alias or `github:<owner>[/<repo>]`.
     #[command(after_help = "Examples:
-  acps skills add anthropic docx pptx xlsx pdf
+  acps skills add my-alias my-skill
   acps skills add github:my-org my-skill
   acps skills add github:my-org/my-repo my-skill")]
     Add(SkillAddArgs),
@@ -37,7 +36,7 @@ pub enum SkillCommand {
     Remove(SkillRemoveArgs),
     /// Manage the configured Agent Skills sources.
     #[command(after_help = "Examples:
-  acps skills source get anthropic
+  acps skills source get github:my-org
   acps skills source add my-org my-org/skills --trusted
   acps skills source remove my-org")]
     Source {
@@ -58,7 +57,7 @@ pub enum SkillSourceCommand {
 
 #[derive(Debug, Args)]
 pub struct SkillSourceGetArgs {
-    /// Catalog alias, configured alias, or `github:<owner>[/<repo>]`.
+    /// Configured alias or `github:<owner>[/<repo>]`.
     source: String,
     /// Session API key. Falls back to ACP_STACK_SESSION_KEY, then the local
     /// socket when keyless session access is enabled.
@@ -102,10 +101,9 @@ pub struct SkillReadArgs {
 
 #[derive(Debug, Args)]
 pub struct SkillAddArgs {
-    /// Catalog alias (e.g. `anthropic`), a configured alias, or
-    /// `github:<owner>[/<repo>]`.
+    /// Configured alias or `github:<owner>[/<repo>]`.
     source: String,
-    /// Skill selectors to install (space- or comma-separated).
+    /// Skill names to install (space- or comma-separated).
     #[arg(required = true)]
     skills: Vec<String>,
     /// Admin API key. Prompted on a TTY when omitted.
@@ -310,16 +308,6 @@ fn print_catalog(data: &Value) {
         let id = source.get("id").and_then(Value::as_str).unwrap_or("");
         let repo = source.get("repo").and_then(Value::as_str).unwrap_or("");
         println!("{alias} ({id}): {repo}");
-        let skills = join_str_array(source.get("skills"));
-        if skills.is_empty() {
-            println!("  skills: (none indexed)");
-        } else {
-            println!("  skills: {skills}");
-        }
-        let essential = join_str_array(source.get("essential"));
-        if !essential.is_empty() {
-            println!("  essential: {essential}");
-        }
     }
 }
 
@@ -409,20 +397,11 @@ fn print_source_get(data: &Value) {
     let id = data.get("id").and_then(Value::as_str).unwrap_or("");
     let repo = data.get("repo").and_then(Value::as_str).unwrap_or("");
     let branch = data.get("branch").and_then(Value::as_str).unwrap_or("");
-    let kind = if data
-        .get("catalog")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        "catalog"
-    } else {
-        "user"
-    };
     let trusted = data
         .get("trusted")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    println!("source: {id} ({kind}, trusted: {trusted})");
+    println!("source: {id} (trusted: {trusted})");
     println!("repo: {repo}@{branch}");
     let skills = data
         .get("skills")
@@ -465,17 +444,4 @@ fn print_source_remove(data: &Value) {
     if let Some(count) = data.get("sources").and_then(Value::as_u64) {
         println!("configured sources: {count}");
     }
-}
-
-fn join_str_array(value: Option<&Value>) -> String {
-    value
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default()
 }

@@ -218,10 +218,8 @@ pub(super) fn should_handle_hosted_prompt(request: &HostedPromptRequest) -> bool
         | HostedPromptKind::CustomAgentArgs
         | HostedPromptKind::CustomAgentInstallShell
         | HostedPromptKind::CustomAgentCreates
-        | HostedPromptKind::SkillsSource
         | HostedPromptKind::SkillsGithubOwner
         | HostedPromptKind::SkillsManualNames
-        | HostedPromptKind::SkillsSelect
         | HostedPromptKind::SubagentInheritConfirm
         | HostedPromptKind::StackUpdatePolicy
         | HostedPromptKind::UpdateFrequency
@@ -230,7 +228,6 @@ pub(super) fn should_handle_hosted_prompt(request: &HostedPromptRequest) -> bool
         | HostedPromptKind::EnvironmentSetup
         | HostedPromptKind::EssentialDepsConfirm
         | HostedPromptKind::BrowserUseConfirm
-        | HostedPromptKind::EssentialSkillsConfirm
         | HostedPromptKind::DataSourcesConfirm
         | HostedPromptKind::CustomDepsConfirm
         | HostedPromptKind::AgentSkillsConfirm

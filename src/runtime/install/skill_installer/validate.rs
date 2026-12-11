@@ -1,6 +1,5 @@
-//! Name, selector, and relative-path validation for skill installs: the gate
-//! between untrusted catalog/archive strings and any path the installer joins
-//! onto a real directory, so these rules reject rather than sanitize.
+//! Name validation for skill installs: the gate between untrusted source and
+//! archive names and any path joined onto a real directory.
 
 use super::*;
 
@@ -21,21 +20,8 @@ pub(super) fn validate_skill_name(name: &str) -> Result<()> {
     }
 }
 
-pub(super) fn validate_skill_selector(selector: &str) -> Result<()> {
-    if !selector.is_empty()
-        && selector
-            .split('/')
-            .all(|segment| validate_skill_name(segment).is_ok())
-    {
-        return Ok(());
-    }
-    Err(StackError::SkillInstallInvalidName {
-        name: selector.to_owned(),
-    })
-}
-
-// Mirrors the catalog's install-name rules, including `:` for frontmatter
-// names such as `cocounsel-legal:deep-research`.
+// Existing installs may have nested or frontmatter-derived names from the
+// removed curated catalog, so management accepts a superset of new skill names.
 pub(crate) fn validate_install_target_name(name: &str) -> Result<()> {
     let valid = !name.is_empty()
         && name.split('/').all(|segment| {
@@ -68,27 +54,4 @@ pub(super) fn validate_github_owner(owner: &str) -> Result<()> {
             source_id: format!("{SOURCE_CUSTOM_GITHUB_PREFIX}{owner}"),
         })
     }
-}
-
-pub(super) fn validate_registry_relative_path(value: &str) -> Result<()> {
-    let path = Path::new(value);
-    if path.is_absolute() {
-        return Err(StackError::SkillInstallFailed {
-            reason: format!("skill directory `{value}` must be relative"),
-        });
-    }
-    for component in path.components() {
-        match component {
-            Component::Normal(_) => {}
-            Component::CurDir
-            | Component::ParentDir
-            | Component::RootDir
-            | Component::Prefix(_) => {
-                return Err(StackError::SkillInstallFailed {
-                    reason: format!("skill directory `{value}` contains an unsafe path segment"),
-                });
-            }
-        }
-    }
-    Ok(())
 }

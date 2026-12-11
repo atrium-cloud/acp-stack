@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
@@ -7,11 +6,9 @@ use crate::runtime::agent::config_io::WorkloadHome;
 use crate::runtime::install::agent_registry::RegistryCatalog;
 use crate::runtime::install::skill_installer::{
     ResolvedSkillSource, SOURCE_CUSTOM_GITHUB_PREFIX, SkillInstallReport, SkillLinkOutcome,
-    SkillSourceSelection, all_skills_installed, expand_agent_skills_install_dir,
-    install_from_github, install_target_names_overlap, link_agent_skills_best_effort,
-    parse_skill_names, parse_skill_source, resolve_source,
+    all_skills_installed, expand_agent_skills_install_dir, install_from_github,
+    link_agent_skills_best_effort, parse_skill_names, resolve_source_ref,
 };
-use crate::runtime::install::skill_registry::SkillCatalog;
 use crate::state::InitStepRecord;
 
 use super::{InitArgs, prompt, prompts_enabled};
@@ -29,18 +26,14 @@ pub(super) struct InitSkillSelectionPlan {
     pub(super) skills: Vec<String>,
 }
 
+/// Only a freshly created starter config reaches this prompt, so there are no
+/// configured sources to offer: the source is always an ad-hoc GitHub reference.
 pub(super) fn prompt_init_skills_if_needed(
     args: &mut InitArgs,
     config: &Config,
     registry: &RegistryCatalog,
-    skill_catalog: &SkillCatalog,
 ) -> Result<()> {
-    if args.resume
-        || args.no_skills
-        || args.essential_skills
-        || args.skills_source.is_some()
-        || !args.skills.is_empty()
-    {
+    if args.resume || args.no_skills || args.skills_source.is_some() || !args.skills.is_empty() {
         return Ok(());
     }
     let interactive = prompts_enabled(args);
@@ -48,84 +41,20 @@ pub(super) fn prompt_init_skills_if_needed(
         return Ok(());
     }
 
-    #[derive(Clone, PartialEq, Eq)]
-    enum SkillSourceChoice {
-        Catalog(String),
-        CustomGithub,
-        Skip,
-    }
-
-    let mut choices = skill_catalog
-        .sources()
-        .iter()
-        .filter(|source| !source.indexed_skills.is_empty())
-        .map(|source| {
-            prompt::item(
-                SkillSourceChoice::Catalog(source.id.clone()),
-                source.id.clone(),
-                source.name.clone(),
-                format!("{}/{}", source.owner, source.repo),
-            )
-        })
-        .collect::<Vec<_>>();
-    choices.push(prompt::item(
-        SkillSourceChoice::CustomGithub,
-        "__custom",
-        "Custom GitHub owner/org",
-        "",
-    ));
-    choices.push(prompt::item(SkillSourceChoice::Skip, "__skip", "Skip", ""));
-
-    match prompt::select(
-        prompt::HostedPromptKind::SkillsSource,
+    let reference = prompt::text(
+        prompt::HostedPromptKind::SkillsGithubOwner,
         interactive,
-        "Select Agent Skills source",
-        &choices,
-    )? {
-        None | Some(SkillSourceChoice::Skip) => {
-            args.no_skills = true;
-            Ok(())
-        }
-        Some(SkillSourceChoice::Catalog(source_id)) => {
-            let source = skill_catalog.lookup(&source_id).ok_or_else(|| {
-                StackError::SkillInstallSourceMissing {
-                    source_id: source_id.clone(),
-                }
-            })?;
-            args.skills_source = Some(source.alias.clone());
-            let selectors = source
-                .indexed_skills
-                .iter()
-                .map(|skill| skill.selector.clone())
-                .collect::<Vec<_>>();
-            let selected = prompt_indexed_names(interactive, "Select skill", &selectors)?;
-            if selected.is_empty() {
-                args.no_skills = true;
-                args.skills_source = None;
-            } else {
-                args.skills = selected;
-            }
-            Ok(())
-        }
-        Some(SkillSourceChoice::CustomGithub) => {
-            let source = match prompt::text(
-                prompt::HostedPromptKind::SkillsGithubOwner,
-                interactive,
-                "GitHub owner/org for <owner>/skills",
-                true,
-            )? {
-                Some(owner) if !owner.trim().is_empty() => {
-                    format!("{SOURCE_CUSTOM_GITHUB_PREFIX}{}", owner.trim())
-                }
-                _ => {
-                    args.no_skills = true;
-                    return Ok(());
-                }
-            };
-            args.skills_source = Some(source);
-            prompt_manual_skill_names(interactive, args)
-        }
+        "GitHub owner or owner/repo (blank to skip)",
+        false,
+    )?
+    .unwrap_or_default();
+    let reference = reference.trim();
+    if reference.is_empty() {
+        args.no_skills = true;
+        return Ok(());
     }
+    args.skills_source = Some(format!("{SOURCE_CUSTOM_GITHUB_PREFIX}{reference}"));
+    prompt_manual_skill_names(interactive, args)
 }
 
 fn prompt_manual_skill_names(interactive: bool, args: &mut InitArgs) -> Result<()> {
@@ -146,58 +75,13 @@ fn prompt_manual_skill_names(interactive: bool, args: &mut InitArgs) -> Result<(
     Ok(())
 }
 
-#[derive(Clone, PartialEq, Eq)]
-enum IndexedNameChoice {
-    Name(String),
-    Done,
-}
-
-fn prompt_indexed_names(interactive: bool, label: &str, names: &[String]) -> Result<Vec<String>> {
-    let mut selected = Vec::new();
-    let mut remaining = names.to_vec();
-    loop {
-        let mut items = remaining
-            .iter()
-            .map(|name| {
-                prompt::item(
-                    IndexedNameChoice::Name(name.clone()),
-                    name.clone(),
-                    name.clone(),
-                    "",
-                )
-            })
-            .collect::<Vec<_>>();
-        items.push(prompt::item(IndexedNameChoice::Done, "__done", "Done", ""));
-        match prompt::searchable_select(
-            prompt::HostedPromptKind::SkillsSelect,
-            interactive,
-            label,
-            &items,
-        )? {
-            Some(IndexedNameChoice::Name(name)) => {
-                remaining.retain(|candidate| candidate != &name);
-                selected.push(name);
-                if remaining.is_empty() {
-                    return Ok(selected);
-                }
-            }
-            Some(IndexedNameChoice::Done) | None => return Ok(selected),
-        }
-    }
-}
-
 pub(super) fn resolve_skill_install_plan(
     args: &InitArgs,
     home: &Path,
     config: &Config,
     registry: &RegistryCatalog,
-    skill_catalog: &SkillCatalog,
 ) -> Result<Option<InitSkillInstallPlan>> {
-    if args.no_skills {
-        return Ok(None);
-    }
-    let explicit_requested = args.skills_source.is_some() || !args.skills.is_empty();
-    if !explicit_requested && !args.essential_skills {
+    if args.no_skills || (args.skills_source.is_none() && args.skills.is_empty()) {
         return Ok(None);
     }
 
@@ -210,85 +94,22 @@ pub(super) fn resolve_skill_install_plan(
         })?;
     let workload = WorkloadHome::resolve(config, home)?;
     let destination_root = expand_agent_skills_install_dir(workload.home(), install_dir)?;
-
-    let mut selections = Vec::new();
-    if args.essential_skills {
-        selections = essential_skill_selections(skill_catalog)?;
-    } else {
-        let source_argument = args
-            .skills_source
-            .as_deref()
-            .ok_or(StackError::MissingField {
-                field: "--skills-source",
-            })?;
-        if args.skills.is_empty() {
-            return Err(StackError::MissingField { field: "--skills" });
-        }
-        let selection = parse_skill_source(source_argument, skill_catalog)?;
-        let source = resolve_source(&selection, skill_catalog)?;
-        let skills = parse_skill_names(&args.skills)?;
-        selections.push(InitSkillSelectionPlan { source, skills });
+    let source_argument = args
+        .skills_source
+        .as_deref()
+        .ok_or(StackError::MissingField {
+            field: "--skills-source",
+        })?;
+    if args.skills.is_empty() {
+        return Err(StackError::MissingField { field: "--skills" });
     }
-    validate_unique_install_targets(&selections)?;
+    let source = resolve_source_ref(source_argument, &config.skills.sources)?;
+    let skills = parse_skill_names(&args.skills)?;
     Ok(Some(InitSkillInstallPlan {
         workload,
         destination_root,
-        selections,
+        selections: vec![InitSkillSelectionPlan { source, skills }],
     }))
-}
-
-fn essential_skill_selections(skill_catalog: &SkillCatalog) -> Result<Vec<InitSkillSelectionPlan>> {
-    skill_catalog
-        .sources()
-        .iter()
-        .filter(|source| !source.essential_skills.is_empty())
-        .map(|source| {
-            let resolved = resolve_source(
-                &SkillSourceSelection::Official {
-                    id: source.id.clone(),
-                },
-                skill_catalog,
-            )?;
-            Ok(InitSkillSelectionPlan {
-                source: resolved,
-                skills: source.essential_skills.clone(),
-            })
-        })
-        .collect()
-}
-
-fn validate_unique_install_targets(selections: &[InitSkillSelectionPlan]) -> Result<()> {
-    let mut targets = HashSet::<String>::new();
-    for selection in selections {
-        for selector in &selection.skills {
-            let name = if selection.source.catalog_managed {
-                selection
-                    .source
-                    .indexed_skills
-                    .iter()
-                    .find(|skill| skill.selector == *selector)
-                    .map(|skill| skill.name.as_str())
-                    .ok_or_else(|| StackError::SkillInstallSkillMissing {
-                        source_id: selection.source.id.clone(),
-                        skill: selector.clone(),
-                    })?
-            } else {
-                selector.as_str()
-            };
-            if let Some(existing) = targets
-                .iter()
-                .find(|existing| install_target_names_overlap(existing, name))
-            {
-                return Err(StackError::SkillInstallFailed {
-                    reason: format!(
-                        "selected skills resolve to overlapping install paths `{existing}` and `{name}`"
-                    ),
-                });
-            }
-            targets.insert(name.to_owned());
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn skill_install_postcondition_holds(
@@ -296,12 +117,7 @@ pub(super) fn skill_install_postcondition_holds(
     _prior_steps: &[InitStepRecord],
 ) -> bool {
     plan.selections.iter().all(|selection| {
-        all_skills_installed(
-            &selection.source,
-            &plan.workload,
-            &plan.destination_root,
-            &selection.skills,
-        )
+        all_skills_installed(&plan.workload, &plan.destination_root, &selection.skills)
     })
 }
 
@@ -343,26 +159,14 @@ fn agent_install_dir<'a>(config: &Config, registry: &'a RegistryCatalog) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::install::skill_registry::CatalogSkill;
 
-    fn resolved_source(id: &str, selector: &str, name: &str) -> ResolvedSkillSource {
+    fn resolved_source(id: &str) -> ResolvedSkillSource {
         ResolvedSkillSource {
             id: id.to_owned(),
-            name: id.to_owned(),
-            owner: "openai".to_owned(),
-            repo: "plugins".to_owned(),
-            url: "https://github.com/openai/plugins".to_owned(),
+            owner: "example".to_owned(),
+            repo: "skills".to_owned(),
+            url: "https://github.com/example/skills".to_owned(),
             branch: "main".to_owned(),
-            verified_commit: None,
-            indexed_commit: None,
-            descriptor: "SKILL.md".to_owned(),
-            catalog_managed: true,
-            directories: Vec::new(),
-            indexed_skills: vec![CatalogSkill {
-                selector: selector.to_owned(),
-                name: name.to_owned(),
-                path: format!("plugins/test/skills/{name}"),
-            }],
         }
     }
 
@@ -373,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn postcondition_resolves_qualified_selector_to_install_name() {
+    fn postcondition_checks_direct_install_names() {
         let home = tempfile::tempdir().expect("home");
         let destination = home.path().canonicalize().expect("home").join("skills");
         install_skill_dir(&destination, "android");
@@ -381,8 +185,8 @@ mod tests {
             workload: WorkloadHome::with_process_credentials(home.path(), home.path()),
             destination_root: destination,
             selections: vec![InitSkillSelectionPlan {
-                source: resolved_source("openai-plugins", "zoom/android", "android"),
-                skills: vec!["zoom/android".to_owned()],
+                source: resolved_source("example"),
+                skills: vec!["android".to_owned()],
             }],
         };
 
@@ -390,54 +194,34 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_install_targets_across_sources_are_rejected() {
-        let selections = vec![
-            InitSkillSelectionPlan {
-                source: resolved_source("one", "one/android", "android"),
-                skills: vec!["one/android".to_owned()],
-            },
-            InitSkillSelectionPlan {
-                source: resolved_source("two", "two/android", "android"),
-                skills: vec!["two/android".to_owned()],
-            },
-        ];
+    fn install_plan_resolves_configured_source() {
+        let home = tempfile::tempdir().expect("home");
+        let mut config = crate::config::load_config_from_str(include_str!(
+            "../../../tests/fixtures/valid-opencode-stack.toml"
+        ))
+        .expect("config");
+        config.skills.sources.push(crate::config::UserSkillSource {
+            alias: "my-org".to_owned(),
+            github: "my-org/custom-skills".to_owned(),
+            branch: "dev".to_owned(),
+            trusted: true,
+        });
+        let registry = RegistryCatalog::load_embedded().expect("registry");
+        let args = InitArgs {
+            no_skills: false,
+            skills_source: Some("my-org".to_owned()),
+            skills: vec!["repo-map".to_owned()],
+            ..InitArgs::default()
+        };
 
-        let error = validate_unique_install_targets(&selections).expect_err("collision");
+        let plan = resolve_skill_install_plan(&args, home.path(), &config, &registry)
+            .expect("install plan")
+            .expect("requested plan");
 
-        assert!(matches!(error, StackError::SkillInstallFailed { .. }));
-    }
-
-    #[test]
-    fn nested_install_targets_across_sources_are_rejected() {
-        let selections = vec![
-            InitSkillSelectionPlan {
-                source: resolved_source("one", "zoom-mcp", "zoom-mcp"),
-                skills: vec!["zoom-mcp".to_owned()],
-            },
-            InitSkillSelectionPlan {
-                source: resolved_source("two", "zoom-mcp/whiteboard", "zoom-mcp/whiteboard"),
-                skills: vec!["zoom-mcp/whiteboard".to_owned()],
-            },
-        ];
-
-        let error = validate_unique_install_targets(&selections).expect_err("nested collision");
-
-        assert!(matches!(error, StackError::SkillInstallFailed { .. }));
-    }
-
-    #[test]
-    fn standard_essentials_resolve_as_two_individual_skill_sources() {
-        let catalog = SkillCatalog::load_embedded().expect("catalog");
-
-        let selections = essential_skill_selections(&catalog).expect("essential selections");
-
-        assert_eq!(selections.len(), 2);
-        assert_eq!(selections[0].source.id, "anthropic-skills");
-        assert_eq!(selections[0].skills, ["docx", "pptx", "xlsx", "pdf"]);
-        assert_eq!(selections[1].source.id, "openai-plugins");
-        assert_eq!(
-            selections[1].skills,
-            ["gh-address-comments", "gh-fix-ci", "github", "yeet"]
-        );
+        assert_eq!(plan.selections.len(), 1);
+        assert_eq!(plan.selections[0].source.id, "my-org");
+        assert_eq!(plan.selections[0].source.repo, "custom-skills");
+        assert_eq!(plan.selections[0].source.branch, "dev");
+        assert_eq!(plan.selections[0].skills, ["repo-map"]);
     }
 }

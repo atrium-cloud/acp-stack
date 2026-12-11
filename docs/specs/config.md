@@ -94,7 +94,7 @@ headers = [{ name = "Authorization", value_ref = "LINEAR_API_KEY" }]
 | `[sessions]`          | idle threshold for demoting `active` session rows to `available` (see [runtime.md](runtime.md))        |
 | `[dependencies]`      | expected external programs, runtimes, packages, and MCP declarations                                    |
 | `[[mcp.servers]]`     | MCP servers attached to ACP sessions                                                                    |
-| `[[skills.sources]]`  | user-declared Agent Skills sources, alongside the embedded catalog                                      |
+| `[[skills.sources]]`  | user-declared Agent Skills sources                                                                      |
 | `[edge.cloudflare]`   | Cloudflare Tunnel edge profile and managed provisioning refs                                            |
 | `[logging]`           | local logging and optional external sink settings                                                       |
 | `[local]`             | internal Unix socket override and local session-tier access mode                                        |
@@ -332,7 +332,7 @@ acp-stack treats the composed value as opaque. The referenced secret may be an o
 
 ## Skills
 
-`[[skills.sources]]` declares user Agent Skills sources layered alongside the embedded curated catalog. Fields per entry:
+`[[skills.sources]]` declares user Agent Skills sources. Fields per entry:
 
 - `alias` is unique, lowercase-alphanumeric with single dashes, at most 64 characters.
 - `github` takes `owner/repo`. The owner is a GitHub account name: alphanumerics and dashes, at most 39 characters. The repo allows alphanumerics, `-`, `_`, `.`, at most 100 characters, and must not be `.` or `..`.
@@ -342,10 +342,9 @@ acp-stack treats the composed value as opaque. The referenced secret may be an o
 ### Behavior
 
 - The alias is usable anywhere a source is accepted, such as `acps skills add <alias> <skill>` and `acps skills source get <alias>`.
-- The catalog is resolved before user sources. `acps skills source add` refuses an alias that matches a curated one, and a hand-written collision is inert (the curated source wins).
 - An individually invalid entry is skipped: with a warning at daemon startup, quietly on later runtime reloads. The strict write path (`acps skills source add`) still rejects invalid new entries.
 - A `source add`/`remove` write also drops any previously-skipped invalid entries from the file, with a warning naming each dropped alias.
-- Skills are discovered flat under the repo's `skills/` directory, the same convention as `github:<owner>`. Nested, frontmatter-indexed layouts are the curated catalog's domain.
+- Skills are direct children of the repo's `skills/` directory, the same convention as `github:<owner>`. Their dash-case directory names are the names accepted by `add`.
 - Entries are managed with `acps skills source add`/`remove`, which edit this table through the daemon. There is no install action until `acps skills add` runs.
 
 ```toml

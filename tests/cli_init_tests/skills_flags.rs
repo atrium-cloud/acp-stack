@@ -35,7 +35,7 @@ fn init_rejects_source_without_skills() {
     let tempdir = tempfile::tempdir().expect("tempdir should be created");
 
     acps_command(tempdir.path())
-        .args(["init", "--skills-source", "openai"])
+        .args(["init", "--skills-source", "github:example"])
         .assert()
         .failure()
         .stderr(predicates::str::contains("--skills"));
@@ -81,7 +81,7 @@ fn init_validates_skill_names_before_download() {
             "--skip-testflight",
             "--skip-workspace-init",
             "--skills-source",
-            "openai",
+            "github:example",
             "--skills",
             "BadSkill",
         ])

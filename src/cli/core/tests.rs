@@ -221,11 +221,11 @@ fn cli_parses_skills_commands() {
         vec!["acps", "skills", "list"],
         vec!["acps", "skills", "list", "--format", "json"],
         vec!["acps", "skills", "catalog"],
-        vec!["acps", "skills", "add", "anthropic", "docx", "pptx"],
+        vec!["acps", "skills", "add", "my-org", "my-skill", "other-skill"],
         vec!["acps", "skills", "add", "github:my-org", "my-skill"],
-        vec!["acps", "skills", "remove", "docx"],
+        vec!["acps", "skills", "remove", "my-skill"],
         vec!["acps", "skills", "remove", "zoom/android"],
-        vec!["acps", "skills", "source", "get", "anthropic"],
+        vec!["acps", "skills", "source", "get", "my-org"],
         vec!["acps", "skills", "source", "get", "github:my-org/skills"],
         vec![
             "acps",
@@ -254,8 +254,8 @@ fn cli_parses_skills_commands() {
 
 #[test]
 fn cli_skills_add_requires_at_least_one_skill() {
-    Cli::try_parse_from(["acps", "skills", "add", "anthropic"])
-        .expect_err("add requires a skill selector");
+    Cli::try_parse_from(["acps", "skills", "add", "my-org"])
+        .expect_err("add requires a skill name");
 }
 
 #[test]

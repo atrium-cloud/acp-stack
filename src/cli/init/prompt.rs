@@ -56,10 +56,8 @@ pub(super) enum HostedPromptKind {
     CustomAgentArgs,
     CustomAgentInstallShell,
     CustomAgentCreates,
-    SkillsSource,
     SkillsGithubOwner,
     SkillsManualNames,
-    SkillsSelect,
     SubagentInheritConfirm,
     StackUpdatePolicy,
     UpdateFrequency,
@@ -68,7 +66,6 @@ pub(super) enum HostedPromptKind {
     EnvironmentSetup,
     EssentialDepsConfirm,
     BrowserUseConfirm,
-    EssentialSkillsConfirm,
     DataSourcesConfirm,
     CustomDepsConfirm,
     AgentSkillsConfirm,
@@ -126,10 +123,8 @@ impl HostedPromptKind {
             HostedPromptKind::CustomAgentArgs => "custom_agent_args",
             HostedPromptKind::CustomAgentInstallShell => "custom_agent_install_shell",
             HostedPromptKind::CustomAgentCreates => "custom_agent_creates",
-            HostedPromptKind::SkillsSource => "skills_source",
             HostedPromptKind::SkillsGithubOwner => "skills_github_owner",
             HostedPromptKind::SkillsManualNames => "skills_manual_names",
-            HostedPromptKind::SkillsSelect => "skills_select",
             HostedPromptKind::SubagentInheritConfirm => "subagent_inherit_confirm",
             HostedPromptKind::StackUpdatePolicy => "stack_update_policy",
             HostedPromptKind::UpdateFrequency => "update_frequency",
@@ -138,7 +133,6 @@ impl HostedPromptKind {
             HostedPromptKind::EnvironmentSetup => "environment_setup",
             HostedPromptKind::EssentialDepsConfirm => "essential_deps_confirm",
             HostedPromptKind::BrowserUseConfirm => "browser_use_confirm",
-            HostedPromptKind::EssentialSkillsConfirm => "essential_skills_confirm",
             HostedPromptKind::DataSourcesConfirm => "data_sources_confirm",
             HostedPromptKind::CustomDepsConfirm => "custom_deps_confirm",
             HostedPromptKind::AgentSkillsConfirm => "agent_skills_confirm",
@@ -199,10 +193,8 @@ impl HostedPromptKind {
             | HostedPromptKind::CustomAgentArgs
             | HostedPromptKind::CustomAgentInstallShell
             | HostedPromptKind::CustomAgentCreates
-            | HostedPromptKind::SkillsSource
             | HostedPromptKind::SkillsGithubOwner
             | HostedPromptKind::SkillsManualNames
-            | HostedPromptKind::SkillsSelect
             | HostedPromptKind::SubagentInheritConfirm
             | HostedPromptKind::StackUpdatePolicy
             | HostedPromptKind::UpdateFrequency
@@ -211,7 +203,6 @@ impl HostedPromptKind {
             | HostedPromptKind::EnvironmentSetup
             | HostedPromptKind::EssentialDepsConfirm
             | HostedPromptKind::BrowserUseConfirm
-            | HostedPromptKind::EssentialSkillsConfirm
             | HostedPromptKind::DataSourcesConfirm
             | HostedPromptKind::CustomDepsConfirm
             | HostedPromptKind::AgentSkillsConfirm
@@ -271,10 +262,8 @@ pub(super) const ALL_HOSTED_PROMPT_KINDS: &[HostedPromptKind] = &[
     HostedPromptKind::CustomAgentArgs,
     HostedPromptKind::CustomAgentInstallShell,
     HostedPromptKind::CustomAgentCreates,
-    HostedPromptKind::SkillsSource,
     HostedPromptKind::SkillsGithubOwner,
     HostedPromptKind::SkillsManualNames,
-    HostedPromptKind::SkillsSelect,
     HostedPromptKind::SubagentInheritConfirm,
     HostedPromptKind::StackUpdatePolicy,
     HostedPromptKind::UpdateFrequency,
@@ -283,7 +272,6 @@ pub(super) const ALL_HOSTED_PROMPT_KINDS: &[HostedPromptKind] = &[
     HostedPromptKind::EnvironmentSetup,
     HostedPromptKind::EssentialDepsConfirm,
     HostedPromptKind::BrowserUseConfirm,
-    HostedPromptKind::EssentialSkillsConfirm,
     HostedPromptKind::DataSourcesConfirm,
     HostedPromptKind::CustomDepsConfirm,
     HostedPromptKind::AgentSkillsConfirm,
@@ -1232,7 +1220,6 @@ mod tests {
             (HostedPromptKind::McpHttpHeaders, Some(InitCategory::Mcp)),
             (HostedPromptKind::SecretRefValue, None),
             (HostedPromptKind::TestflightConfirm, None),
-            (HostedPromptKind::SkillsSelect, None),
             (HostedPromptKind::DataSourceS3Bucket, None),
         ];
         for (kind, category) in mapped {

@@ -2,24 +2,16 @@
 
 acp-stack installs Agent Skills, portable `SKILL.md` capability packages, into the configured agent's skills directory and manages them afterwards.
 
-## The Catalog
+## Sources
 
-`data/skills.toml` is the embedded catalog of reviewed Agent Skills sources. Each source records its CLI alias, trust metadata, pinned or indexed commit, discovery roots, exact installable skill paths, and any reviewed exclusions. Trust flags live in the file. For example, K-Dense carries the trusted flag as a community source, with the official Anthropic or OpenAI marking left off. OpenAI `.system` skills are non-installable.
+Operators declare named sources in `[[skills.sources]]`; the field rules are documented in [config.md](../config.md#skills). A configured alias is accepted anywhere a source is, including `acps skills add` and init's `--skills-source`. The `acps skills source get/add/remove` commands are documented in [cli-flags.md](../cli/cli-flags.md#acps-skills).
 
-### Curation Rules
+Ad-hoc references install without prior configuration:
 
-- Repositories that organize capabilities inside plugins are flattened to individual skills.
-- Recursive discovery indexes only `SKILL.md` descriptors inside a `skills` subtree. Plugin manifests, configuration, MCP declarations, and plugin-level assets stay out of the install.
-- Reviewed orientation, routing, setup, and plugin-management helpers are excluded only when they lack a useful end task.
+- `github:<owner>` resolves to `<owner>/skills` on branch `main`.
+- `github:<owner>/<repo>` resolves to that repository on branch `main`.
 
-## Selectors And Path Identity
-
-Skill identity comes from `SKILL.md` frontmatter, not the containing folder.
-
-- Byte-identical copies within one source collapse to one catalog entry.
-- Distinct same-name variants receive stable path-qualified selectors.
-- Install requests resolve selectors through the catalog's exact repository paths.
-- A selection that would write the same or overlapping skill targets is rejected.
+Configured and ad-hoc sources discover direct children of the repository's `skills/` directory. Each child has a regular `SKILL.md` and a dash-case directory name, which is also the name passed to `add` and the installed directory name. Plugin trees and other nested repository layouts are not extracted.
 
 ## Install Layout
 
@@ -51,9 +43,11 @@ Skills installed by a release predating the marker carry no marker. They are tre
 
 Day-2 installs and removals are recorded as `skill.install` / `skill.remove` events in the runtime log. Init-time installs are recorded in the `agent_skills_install` init-step payload.
 
+Skills installed from the former built-in catalog remain in place. Their nested or frontmatter-derived install names continue to work with list, link, agent switch, and remove. Former catalog-qualified selectors are not accepted for new installs.
+
 ## Installing Skills
 
-`acps init` copies each selected skill directory into the agent's install directory before the first launch. Existing valid target skills are skipped. Custom sources use `github:<owner>`, expect `<owner>/skills` on branch `main`, and use direct skill names. The full init flow is documented in [init.md](../init.md#flow).
+`acps init` copies each selected skill directory into the agent's install directory before the first launch. Existing valid target skills are skipped. Explicit selections use a configured alias or `github:` reference and direct skill names. The full init flow is documented in [init.md](../init.md#flow).
 
 ### On Agent Switch
 
@@ -65,12 +59,6 @@ Day-2 installs and removals are recorded as `skill.install` / `skill.remove` eve
 
 ### Day-2 Management
 
-After init, `acps skills` manages the active agent's installed skills. `list` and `catalog` read the installed set and the available sources. `add` installs from any accepted source into the active agent's install directory, skipping already-installed skills. `remove` deletes one installed skill and cleans up any emptied group directory. `add` and `remove` refresh the link directory afterward and serialize with `acps agent switch` through the agent-config mutation lock.
+After init, `acps skills` manages the active agent's installed skills. `list` reads the installed set, `catalog` lists configured sources, and `source get` enumerates a source live. `add` installs from any accepted source into the active agent's install directory, skipping already-installed skills. `remove` deletes one installed skill and cleans up any emptied group directory. `add` and `remove` refresh the link directory afterward and serialize with `acps agent switch` through the agent-config mutation lock.
 
 Command syntax is documented in [cli-flags.md](../cli/cli-flags.md#acps-skills); the HTTP routes, their payloads, and their auth tiers (session-tier reads, admin-tier mutations) in [api/endpoints.md](../api/endpoints.md#agent-and-providers).
-
-## User Sources
-
-Beyond the embedded catalog, operators can declare their own sources in `[[skills.sources]]`; the field rules are documented in [config.md](../config.md#skills). User sources are untrusted by default and discover skills flat under the repo's `skills/` directory.
-
-A configured alias is accepted anywhere a source is, including `acps skills add`. The `acps skills source get/add/remove` commands are documented in [cli-flags.md](../cli/cli-flags.md#acps-skills).

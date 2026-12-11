@@ -19,7 +19,7 @@ MCP support is determined per install from the agent's ACP `initialize` advertis
 
 Per-agent setup notes live under [../../agents](../../agents).
 
-Agent Skills install locations, link-directory mirroring, and the embedded skills catalog are covered in [skills.md](skills.md).
+Agent Skills install locations, source configuration, and link-directory mirroring are covered in [skills.md](skills.md).
 
 ## Currently Unsupported
 

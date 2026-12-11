@@ -102,8 +102,6 @@ pub(super) struct StartInitRequest {
     /// Both-or-neither with `skills_source`.
     #[serde(default)]
     skills: Vec<String>,
-    /// Conflicts with `skills_source` / `skills`.
-    essential_skills: Option<bool>,
     #[serde(default)]
     deps: Vec<DepRequest>,
     #[serde(default)]
@@ -582,18 +580,11 @@ impl StartInitRequest {
                 }
             }
         }
-        let essential_skills = self.essential_skills.unwrap_or(false);
         WireGuard::check([
             WireGuard {
                 field: "resume",
                 violated: self.resume.unwrap_or(false) && self.fresh.unwrap_or(false),
                 reason: "resume conflicts with fresh",
-            },
-            WireGuard {
-                field: "essential_skills",
-                violated: essential_skills
-                    && (self.skills_source.is_some() || !self.skills.is_empty()),
-                reason: "essential_skills conflicts with skills_source/skills",
             },
             WireGuard {
                 field: "skills",
@@ -622,7 +613,6 @@ impl StartInitRequest {
         self.validate()?;
         let custom_provider = self.custom_provider.unwrap_or(false);
         let resume = self.resume.unwrap_or(false);
-        let essential_skills = self.essential_skills.unwrap_or(false);
         let mut args = InitArgs::default();
         args.agent = self.agent;
         args.custom_agent_id = self.custom_agent_id;
@@ -740,11 +730,9 @@ impl StartInitRequest {
         // `InitArgs::default` sets `no_skills: true` and both the plan resolver and the recorded
         // skills replay short-circuit on it, so a declaration (or a resume) must clear it or the
         // original run's skill plan is dropped and the resumed step fails as corrupted.
-        args.no_skills =
-            !resume && self.skills_source.is_none() && self.skills.is_empty() && !essential_skills;
+        args.no_skills = !resume && self.skills_source.is_none() && self.skills.is_empty();
         args.skills_source = self.skills_source;
         args.skills = self.skills;
-        args.essential_skills = essential_skills;
         args.dep = self
             .deps
             .iter()

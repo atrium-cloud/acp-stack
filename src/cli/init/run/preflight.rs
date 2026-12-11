@@ -356,7 +356,6 @@ pub(in crate::cli::init) fn agent_settlement_signals(
 pub(super) fn restore_recorded_skill_plan(args: &mut InitArgs, recorded: &RecordedInitArgs) {
     args.skills_source = recorded.skills_source.clone();
     args.skills = recorded.skills.clone();
-    args.essential_skills = recorded.essential_skills;
     args.no_skills = recorded.no_skills;
     if args.no_skills {
         prompt::emit_state_signal(|| InitStateSignal::CategoryApplicability {

@@ -51,7 +51,7 @@ Session-tier HTTP routes are also mounted on the local socket and serve only whi
         - `mcp_preset`: array of preset ids (`linear`).
         - `mcp_stdio`: array of `{ "name", "command", "args": [...], "env": [...] }`. Each `env` entry is a bare secret ref name exported into the server's environment, or a `VAR=template` entry whose template interpolates `${SECRET_REF}` (rules in [config.md](../config.md)).
         - `mcp_http`: array of `{ "name", "url", "headers": [{ "name", "value_ref"?, "value"? }] }`. Each header sets exactly one of `value_ref` (whole-value secret ref) or `value` (a `${SECRET_REF}`-interpolated template). URLs must be https, or http to a loopback host (a local relay endpoint).
-        - `skills_source` + `skills`: explicit skill selection, same semantics as `--skills-source`/`--skills`; both must be declared together. `essential_skills`: boolean, conflicts with the explicit pair. An unsatisfiable skills declaration (e.g. the selected agent has no Agent Skills install directory) fails the init session.
+        - `skills_source` + `skills`: explicit skill selection, same semantics as `--skills-source`/`--skills`; both must be declared together. An unsatisfiable skills declaration (e.g. the selected agent has no Agent Skills install directory) fails the init session.
         - `deps` and `deps_system`: arrays of `{ "name", "shell" }` install records (user/system scope). `deps_apply` + `deps_apply_yes`: booleans, must be set together (the interactive apply confirmation is never streamed). When set, init runs the declared install actions; otherwise dependencies are declared in config but not installed. `deps_apply_async` requires `deps_apply` and makes the dependency step report disposition `background`. `standard_agent_work_deps` and `browser_use`: booleans enabling the standard dependency bundle and the browser-use profile.
         - `data_sources`: array of tagged records, each with an optional `name`. The tagged shapes are `{ "type": "local", "path" }`, `{ "type": "https", "url", "expected_sha256"?, "max_download_bytes"?, "max_extracted_bytes"? }`, and `{ "type": "s3", "bucket", "region", "prefix"?, "access_key_ref", "secret_key_ref" }`.
     - Extensions: `extensions`, a map of extension name to declaration table, e.g. `{ "network-egress": { "type": "network-provider", "provider": [...] } }`.
@@ -523,13 +523,13 @@ The switch is journaled at `agent-switch.json` beside the canonical config so re
 ### `POST /v1/agent/skills/add`
 
 - Tier: `admin`
-- Request: `{ "source": "<alias|github:owner[/repo]>", "skills": ["<selector>", ...] }`.
+- Request: `{ "source": "<alias|github:owner[/repo]>", "skills": ["<name>", ...] }`.
 - Response: the install report plus a `skills_link`/`skills_link_error` refresh.
 - Errors:
     - `400 request.invalid_param` (field `agent`) is returned when the active agent is not a managed skills target.
     - `400 config.invalid` reports a missing or empty `skills` array.
 - Notes:
-    - Installs skills from a catalog alias, a configured alias, or `github:<owner>[/<repo>]` for the active agent. Downloads and installs each skill, skipping ones already installed.
+    - Installs skills from a configured alias or `github:<owner>[/<repo>]` for the active agent. Downloads and installs each skill, skipping ones already installed.
     - The archive is fetched before the agent-config mutation lock is taken, which is held only for the copy into place.
     - Serializes with `POST /v1/agent/switch` through the agent-config mutation lock; `add` re-resolves the active agent under that lock before copying, so a switch that lands during the archive fetch redirects the install to the newly active agent.
     - Recorded as `skill.install` events in the runtime log.
@@ -552,7 +552,7 @@ The switch is journaled at `agent-switch.json` beside the canonical config so re
 - Tier: `admin`
 - Request: `{ "alias", "github", "branch"?, "trusted"? }`.
 - Response: the added source with the new source count.
-- Errors: rejects an alias that shadows a catalog alias.
+- Errors: `400 request.invalid_param` reports a duplicate alias or an invalid field.
 - Notes: registers a user skill source in `[[skills.sources]]`. Full config validation runs before the write. The write serializes through the agent-config mutation lock; it changes config only and installs nothing. Recorded as `skill.source_add` events in the runtime log.
 
 ### `POST /v1/agent/skills/sources/remove`
@@ -630,17 +630,16 @@ All skill routes load config leniently, dropping individually invalid `[[skills.
 
 - Tier: `session`
 - Request: none.
-- Response: `{ "sources": [{ "id", "alias", "name", "repo", "catalog", "trusted", "skills", "essential" }] }`, the curated catalog plus configured user sources.
-    - `catalog` is true for the embedded catalog and false for `[[skills.sources]]` entries.
-    - `skills` are the selectors accepted by add (empty for user sources, which the source route enumerates live).
+- Response: `{ "sources": [{ "id", "alias", "name", "repo", "trusted" }] }`, the configured user sources. An unconfigured runtime returns an empty array.
+- Notes: enumerate a source's skills live through the source route.
 
 ### `GET /v1/agent/skills/source`
 
 - Tier: `session`
-- Request: `?source=<ref>`, which is a catalog alias, a configured alias, or `github:<owner>[/<repo>]`.
-- Response: `{ "id", "repo", "branch", "catalog", "trusted", "skills": [{ "selector", "name", "description"?, "path" }] }`.
+- Request: `?source=<ref>`, which is a configured alias or `github:<owner>[/<repo>]`.
+- Response: `{ "id", "repo", "branch", "trusted", "skills": [{ "selector", "name", "description"?, "path" }] }`.
 - Errors: `400 agent.skill_install_invalid_source` reports an unresolvable ref.
-- Notes: resolves the ref, then downloads the source and lists its skills plus metadata.
+- Notes: resolves the ref, then downloads the source and lists its skills plus metadata. Ad-hoc sources are untrusted; configured sources report their declared trust.
 
 ### `GET /v1/providers`
 

@@ -76,7 +76,7 @@ A daemon restart is required for daemon startup-cached settings:
 
 ## Skills
 
-`acps skills` manages the active agent's Agent Skills after init. Command semantics are in the [flag reference](cli-flags.md#acps-skills); catalog and managed-marker rules are in [skills.md](../agents/skills.md).
+`acps skills` manages the active agent's Agent Skills after init. Command semantics are in the [flag reference](cli-flags.md#acps-skills); source and managed-marker rules are in [skills.md](../agents/skills.md).
 
 ## `acps agent test` JSON Contract
 

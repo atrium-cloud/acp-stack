@@ -13,7 +13,6 @@ pub(super) fn stage_init_config(
         config_path,
         state_path,
         registry,
-        skill_catalog,
         creating_config,
         imported_config,
         native_config_provider_preapplied,
@@ -232,7 +231,7 @@ pub(super) fn stage_init_config(
         .or_else(|error| finalize_failure(&store, &init_run, error))?;
     let supabase_configured = apply_supabase_to_config_for_init(&args, &mut config)
         .or_else(|error| finalize_failure(&store, &init_run, error))?;
-    prompt_init_skills_if_needed(&mut args, &config, &registry, &skill_catalog)
+    prompt_init_skills_if_needed(&mut args, &config, &registry)
         .or_else(|error| finalize_failure(&store, &init_run, error))?;
     if edge_requested || supabase_configured {
         let rewrite = (|| -> Result<()> {
@@ -247,7 +246,6 @@ pub(super) fn stage_init_config(
 
     if resumed
         && !args.no_skills
-        && !args.essential_skills
         && args.skills_source.is_none()
         && args.skills.is_empty()
         && let Some(recorded) = recorded_args.as_ref()
@@ -296,11 +294,10 @@ pub(super) fn stage_init_config(
     }
 
     // An unsatisfiable skills declaration is a hard error rather than a silent skip.
-    let skill_install_plan =
-        match resolve_skill_install_plan(&args, &home, &config, &registry, &skill_catalog) {
-            Ok(plan) => plan,
-            Err(error) => return finalize_failure(&store, &init_run, error),
-        };
+    let skill_install_plan = match resolve_skill_install_plan(&args, &home, &config, &registry) {
+        Ok(plan) => plan,
+        Err(error) => return finalize_failure(&store, &init_run, error),
+    };
 
     Ok(InitSetup {
         args,

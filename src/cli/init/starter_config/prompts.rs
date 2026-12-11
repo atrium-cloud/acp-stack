@@ -301,7 +301,6 @@ enum DataSourceKind {
 pub(crate) fn prompt_environment_configuration_if_needed(
     args: &mut InitArgs,
     registry: &RegistryCatalog,
-    skill_catalog: &SkillCatalog,
 ) -> Result<()> {
     let interactive = prompts_enabled(args);
     if !interactive {
@@ -316,7 +315,7 @@ pub(crate) fn prompt_environment_configuration_if_needed(
                 EnvironmentSetupPath::Standard,
                 "standard",
                 "Standard Setup",
-                "Opinionated defaults: essential dependencies, browser-use, skills, data sources",
+                "Opinionated defaults: essential dependencies, browser-use, data sources",
             ),
             prompt::item(
                 EnvironmentSetupPath::Advanced,
@@ -328,9 +327,7 @@ pub(crate) fn prompt_environment_configuration_if_needed(
     )?;
     // `None` only arises when a hosted driver leaves this prompt unhandled; skip rather than fail.
     match setup_path {
-        Some(EnvironmentSetupPath::Standard) => {
-            prompt_standard_setup(interactive, args, registry, skill_catalog)
-        }
+        Some(EnvironmentSetupPath::Standard) => prompt_standard_setup(interactive, args),
         Some(EnvironmentSetupPath::Advanced) => prompt_advanced_setup(interactive, args, registry),
         None => Ok(()),
     }
@@ -338,12 +335,7 @@ pub(crate) fn prompt_environment_configuration_if_needed(
 
 // Standard Setup: opinionated prompts. Declining all of them is the intended "set it up later"
 // path, so there is deliberately no separate skip option.
-fn prompt_standard_setup(
-    interactive: bool,
-    args: &mut InitArgs,
-    registry: &RegistryCatalog,
-    skill_catalog: &SkillCatalog,
-) -> Result<()> {
+fn prompt_standard_setup(interactive: bool, args: &mut InitArgs) -> Result<()> {
     if prompt::confirm(
         prompt::HostedPromptKind::EssentialDepsConfirm,
         interactive,
@@ -359,21 +351,6 @@ fn prompt_standard_setup(
         false,
     )? {
         args.browser_use_profile = true;
-    }
-    if agent_supports_skills(args, registry)
-        && essential_agent_skills_available(skill_catalog)
-        && !args.no_skills
-        && !args.essential_skills
-        && args.skills_source.is_none()
-        && args.skills.is_empty()
-        && prompt::confirm(
-            prompt::HostedPromptKind::EssentialSkillsConfirm,
-            interactive,
-            "Add essential agent skills?",
-            false,
-        )?
-    {
-        apply_essential_agent_skills(args, skill_catalog);
     }
     if args.data_from.is_empty()
         && args.prompt_data_sources.is_empty()
@@ -410,7 +387,6 @@ fn prompt_advanced_setup(
     }
     if agent_supports_skills(args, registry)
         && !args.no_skills
-        && !args.essential_skills
         && args.skills_source.is_none()
         && args.skills.is_empty()
         && prompt::confirm(
@@ -496,17 +472,6 @@ fn agent_supports_skills(args: &InitArgs, registry: &RegistryCatalog) -> bool {
     registry.lookup(agent_id).is_some_and(|entry| {
         entry.supports_agent_skills && entry.agent_skills_install_dir.is_some()
     })
-}
-
-fn essential_agent_skills_available(skill_catalog: &SkillCatalog) -> bool {
-    skill_catalog
-        .sources()
-        .iter()
-        .any(|source| !source.essential_skills.is_empty())
-}
-
-fn apply_essential_agent_skills(args: &mut InitArgs, _skill_catalog: &SkillCatalog) {
-    args.essential_skills = true;
 }
 
 fn prompt_data_sources(interactive: bool, args: &mut InitArgs) -> Result<()> {

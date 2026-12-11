@@ -4,31 +4,12 @@
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SkillSourceSelection {
-    Official { id: String },
-    CustomGithubOwner { owner: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedSkillSource {
     pub id: String,
-    pub name: String,
     pub owner: String,
     pub repo: String,
     pub url: String,
     pub branch: String,
-    pub verified_commit: Option<String>,
-    pub indexed_commit: Option<String>,
-    pub descriptor: String,
-    pub catalog_managed: bool,
-    pub directories: Vec<ResolvedSkillDirectory>,
-    pub indexed_skills: Vec<CatalogSkill>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedSkillDirectory {
-    pub path: String,
-    pub installable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]

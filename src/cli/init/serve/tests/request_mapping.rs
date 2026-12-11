@@ -678,12 +678,6 @@ fn start_init_request_skills_declaration_clears_no_skills() {
     assert_eq!(args.skills_source.as_deref(), Some("github:example"));
     assert_eq!(args.skills, vec!["writing-plans".to_owned()]);
 
-    let essential = request_from_json(r#"{"essential_skills": true}"#)
-        .into_init_args()
-        .expect("valid request");
-    assert!(!essential.no_skills);
-    assert!(essential.essential_skills);
-
     let none = request_from_json(r#"{}"#)
         .into_init_args()
         .expect("valid request");
@@ -732,10 +726,12 @@ fn start_init_request_maps_data_sources() {
 
 #[test]
 fn start_init_request_rejects_invalid_environment_declarations() {
-    assert!(
-        serde_json::from_str::<StartInitRequest>(r#"{"mcp_servers": []}"#).is_err(),
-        "unknown fields must be rejected"
-    );
+    for payload in [r#"{"mcp_servers": []}"#, r#"{"essential_skills": true}"#] {
+        assert!(
+            serde_json::from_str::<StartInitRequest>(payload).is_err(),
+            "unknown fields must be rejected: {payload}"
+        );
+    }
     assert!(
             serde_json::from_str::<StartInitRequest>(
                 r#"{"data_sources": [{"type": "s3", "bucket": "b", "path": "/x", "access_key_ref": "A", "secret_key_ref": "S"}]}"#
@@ -773,17 +769,6 @@ fn start_init_request_rejects_invalid_environment_declarations() {
             })
         ));
     }
-    let essential_conflict = request_from_json(
-        r#"{"essential_skills": true, "skills_source": "github:example", "skills": ["x"]}"#,
-    )
-    .into_init_args();
-    assert!(matches!(
-        essential_conflict,
-        Err(StackError::InvalidParam {
-            field: "essential_skills",
-            ..
-        })
-    ));
     let bad_dep_name =
         request_from_json(r#"{"deps": [{"name": "a=b", "shell": "true"}]}"#).into_init_args();
     assert!(matches!(

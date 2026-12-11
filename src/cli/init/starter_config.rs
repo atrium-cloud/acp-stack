@@ -17,7 +17,6 @@ use crate::runtime::dependencies::deps_apply::{
     DepApplyCandidate, PrivilegeEscalation, candidate_summary_line, escalation_notice_lines,
 };
 use crate::runtime::install::agent_registry::RegistryCatalog;
-use crate::runtime::install::skill_registry::SkillCatalog;
 use crate::secrets::SecretStore;
 
 use super::super::logging::{

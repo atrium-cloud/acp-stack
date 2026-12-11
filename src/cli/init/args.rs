@@ -310,14 +310,14 @@ pub struct InitArgs {
     /// Maximum output tokens for a custom model.
     #[arg(long = "output-max-tokens", requires = "custom_provider")]
     pub(super) output_max_tokens: Option<String>,
-    /// Reviewed skill source alias, or github:<owner> for <owner>/skills.
+    /// Configured skill source alias, or github:<owner>[/<repo>].
     #[arg(
         long = "skills-source",
         requires = "skills",
         conflicts_with = "no_skills"
     )]
     pub(super) skills_source: Option<String>,
-    /// Comma-separated Agent Skill selectors to install during init.
+    /// Comma-separated Agent Skill names to install during init.
     #[arg(
         long = "skills",
         value_name = "NAME",
@@ -326,8 +326,6 @@ pub struct InitArgs {
         conflicts_with = "no_skills"
     )]
     pub(super) skills: Vec<String>,
-    #[arg(skip)]
-    pub(super) essential_skills: bool,
     /// Skip Agent Skills during init.
     #[arg(long, conflicts_with_all = ["skills_source", "skills"])]
     pub(super) no_skills: bool,
@@ -549,7 +547,6 @@ impl Default for InitArgs {
             output_max_tokens: None,
             skills_source: None,
             skills: Vec::new(),
-            essential_skills: false,
             no_skills: true,
             edge: None,
             exposure: None,

@@ -2,9 +2,8 @@
 
 use super::*;
 
-/// User-declared Agent Skills sources (managed via `acps skills source add`),
-/// layered alongside the embedded curated catalog. Unlike the catalog these
-/// are operator-supplied and untrusted by default.
+/// User-declared Agent Skills sources (managed via `acps skills source add`).
+/// These operator-supplied sources are untrusted by default.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SkillsConfig {

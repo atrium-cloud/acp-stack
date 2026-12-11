@@ -80,6 +80,6 @@ A shell recipe records the version its installed executable prints on `--version
 
 The embedded registry is the default source. Operators may provide a local override catalog for their instance. The project's support guarantee covers supported entries only.
 
-## Skills Catalog
+## Agent Skills Sources
 
-Skill sources are cataloged separately. See [skills.md](skills.md).
+Skill sources are configured separately. See [skills.md](skills.md).

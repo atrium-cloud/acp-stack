@@ -30,7 +30,7 @@ acps init \
   [--dep <name=shell>]... [--dep-system <name=shell>]... [--deps-apply [--deps-apply-yes] [--deps-apply-async]] \
   [--stack-update <on|security|off> [--stack-update-frequency <freq>]] \
   [--agent-update <on|off> [--agent-update-frequency <freq>]] \
-  [--skills-source <source|github:owner>] [--skills <selector,selector>] [--no-skills] \
+  [--skills-source <source|github:owner[/repo]>] [--skills <name,name>] [--no-skills] \
   [--provider <provider-id>] [--api-key-ref <ref>] [--model <model-id>] [--mode <mode-id>] [--effort <effort-id>] \
   [--custom-provider --provider <id> --provider-name <name> --base-url <url> --api-key-ref <ref> --model <model-id>] \
   [--workspace-root <path>] [--workspace-uploads <path>] [--runtime-user <name>] \
@@ -100,9 +100,9 @@ acps init \
 
 #### Skills
 
-- `--skills-source <source|github:owner>`, `--skills <selector,selector>`: install selected Agent Skills before testflight. `--no-skills` skips skills.
-- Reviewed source aliases are defined in [data/skills.toml](../../../data/skills.toml). Custom sources use `github:<owner>` and expect `<owner>/skills` on branch `main`.
-- A selector is usually a skill name. When a source contains distinct same-name variants, the catalog exposes a path-qualified selector.
+- `--skills-source <source|github:owner[/repo]>`, `--skills <name,name>`: install selected Agent Skills before testflight. `--no-skills` skips skills.
+- Sources are configured aliases or ad-hoc GitHub references. `github:<owner>` expects `<owner>/skills`; `github:<owner>/<repo>` selects a whole repository. Both use branch `main`.
+- Skill names identify direct children of the source repository's `skills/` directory.
 
 #### Provider, model, mode, effort
 
@@ -712,7 +712,7 @@ Manages the active agent's Agent Skills after init, through the running daemon. 
 ```sh
 acps skills list [--session-key <key>]
 acps skills catalog [--session-key <key>]
-acps skills add <source> <selector>... [--admin-key <key>]
+acps skills add <source> <skill>... [--admin-key <key>]
 acps skills remove <name> [--admin-key <key>]
 acps skills source get <source> [--session-key <key>]
 acps skills source add <alias> <owner/repo> [--branch <b>] [--trusted] [--admin-key <key>]
@@ -721,9 +721,9 @@ acps skills source remove <alias> [--admin-key <key>]
 
 ### Flags
 
-- `<source>`: a reviewed catalog alias (see [data/skills.toml](../../../data/skills.toml)), a configured user-source alias, `github:<owner>` for `<owner>/skills`, or `github:<owner>/<repo>` for a whole repo. Both github forms use branch `main`.
-- `<selector>...`: one or more skill selectors.
-- `<name>`: install name of one skill; a `/`-joined path for nested skills.
+- `<source>`: a configured user-source alias, `github:<owner>` for `<owner>/skills`, or `github:<owner>/<repo>` for a whole repo. Both github forms use branch `main`.
+- `<skill>...`: one or more direct skill names from the source repository's `skills/` directory.
+- `<name>`: install name of one skill; a `/`-joined path for nested skills installed by older releases.
 - `--branch <b>`: user-source branch, default `main`.
 - `--trusted`: record that the user source has been vetted.
 - `--session-key <key>` / `--admin-key <key>`: reads are session-tier; mutations are admin-tier.
@@ -731,11 +731,11 @@ acps skills source remove <alias> [--admin-key <key>]
 ### Output
 
 - `list` shows the skills installed for the active agent, each with the source it was installed from. The source is read from the managed marker; hand-placed folders show `(unmanaged)`.
-- `catalog` prints the embedded catalog sources and their selectors, plus configured user sources. User sources are shown with `(none indexed)`; enumerate those live with `source get`.
+- `catalog` prints configured user sources. Enumerate their skills live with `source get`.
 - Reads use `--session-key`/`ACP_STACK_SESSION_KEY`, falling back to the local read-only socket when `[local].session_auth = "keyless"` is active.
 - `add` installs one or more skills; already-installed skills are skipped. `remove` uninstalls one skill. Removal needs no confirmation: only skills installed by acp-stack can be removed, and they are re-downloadable via `add`. Both mutations require the admin key and refresh the harness link directory afterward.
-- `source get` fetches a source (a catalog alias, a configured alias, or `github:<owner>[/<repo>]`) and lists its installable skills with the `name` and `description` from each `SKILL.md`.
-- `source add` registers a user source in `[[skills.sources]]`; the alias then works anywhere a source is accepted. It cannot shadow a catalog alias: the add is refused, and even a hand-edited collision is ignored in favor of the catalog.
+- `source get` fetches a configured alias or `github:<owner>[/<repo>]` and lists its installable skills with the `name` and `description` from each `SKILL.md`.
+- `source add` registers a user source in `[[skills.sources]]`; the alias then works anywhere a source is accepted.
 - `source remove` unregisters the alias. `source add`/`remove` require the admin key and edit config through the daemon; they do not install or delete any skills.
 
 ## `acps status`

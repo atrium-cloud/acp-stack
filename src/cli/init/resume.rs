@@ -35,7 +35,6 @@ pub(super) fn resolve_init_run(args: &InitArgs, store: &StateStore) -> Result<In
         "output_max_tokens": args.output_max_tokens,
         "skills_source": args.skills_source,
         "skills": args.skills,
-        "essential_skills": args.essential_skills,
         "no_skills": args.no_skills,
         "edge": args.edge.map(|value| value.as_config_value()),
         "exposure": args.exposure.map(|value| value.as_config_value()),
@@ -107,8 +106,6 @@ pub(super) struct RecordedInitArgs {
     #[serde(default)]
     pub(super) skills: Vec<String>,
     #[serde(default)]
-    pub(super) essential_skills: bool,
-    #[serde(default)]
     pub(super) no_skills: bool,
     pub(super) edge: Option<String>,
     pub(super) exposure: Option<String>,
@@ -150,7 +147,7 @@ pub(super) struct RecordedInitArgs {
 
 // Unknown recorded keys are otherwise tolerated, so args that can no longer be replayed must be
 // rejected explicitly instead of silently resuming without them.
-const REMOVED_RECORDED_ARGS: &[&str] = &["plugins", "plugins_source"];
+const REMOVED_RECORDED_ARGS: &[&str] = &["plugins", "plugins_source", "essential_skills"];
 
 pub(super) fn recorded_init_args(run: &InitRunRecord) -> Result<RecordedInitArgs> {
     let value: serde_json::Value =
@@ -161,6 +158,7 @@ pub(super) fn recorded_init_args(run: &InitRunRecord) -> Result<RecordedInitArgs
         let requested = match value.get(key) {
             None | Some(serde_json::Value::Null) => false,
             Some(serde_json::Value::Array(entries)) => !entries.is_empty(),
+            Some(serde_json::Value::Bool(requested)) => *requested,
             Some(_) => true,
         };
         if requested {
@@ -420,11 +418,27 @@ mod tests {
 
     #[test]
     fn recorded_init_args_tolerates_unrequested_removed_keys() {
-        let run = run_with_args(r#"{"plugins": [], "plugins_source": null, "skills": ["docx"]}"#);
+        let run = run_with_args(
+            r#"{"plugins": [], "plugins_source": null, "essential_skills": false, "skills": ["docx"]}"#,
+        );
 
         let recorded = recorded_init_args(&run).expect("recorded args");
 
         assert_eq!(recorded.skills, vec!["docx".to_owned()]);
+    }
+
+    #[test]
+    fn recorded_init_args_rejects_removed_essential_skills_request() {
+        let run = run_with_args(r#"{"essential_skills": true}"#);
+
+        let err = match recorded_init_args(&run) {
+            Ok(_) => panic!("expected removed-argument rejection"),
+            Err(err) => err,
+        };
+
+        assert!(matches!(err, StackError::InitRunCorrupted { .. }));
+        assert!(err.to_string().contains("`essential_skills`"));
+        assert!(err.to_string().contains("start a new run"));
     }
 
     #[test]

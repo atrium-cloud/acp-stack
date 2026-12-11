@@ -67,7 +67,7 @@ async fn skills_add_requires_admin_key() {
         .await
         .post(format!("{}/v1/agent/skills/add", harness.base_url))
         .header("Authorization", session_bearer())
-        .json(&serde_json::json!({ "source": "anthropic", "skills": ["docx"] }))
+        .json(&serde_json::json!({ "source": "github:example", "skills": ["docx"] }))
         .send()
         .await
         .expect("send add");
@@ -202,7 +202,7 @@ async fn skills_list_reports_unsupported_agent() {
 }
 
 #[tokio::test]
-async fn skills_catalog_lists_builtin_sources() {
+async fn skills_catalog_is_empty_without_configured_sources() {
     let harness = AgentHarness::spawn().await;
     let response = http()
         .await
@@ -216,18 +216,7 @@ async fn skills_catalog_lists_builtin_sources() {
 
     assert_eq!(status, StatusCode::OK, "body: {body}");
     let sources = body["data"]["sources"].as_array().expect("sources array");
-    assert!(!sources.is_empty());
-    let anthropic = sources
-        .iter()
-        .find(|source| source["alias"] == "anthropic")
-        .expect("anthropic source present");
-    let essential: Vec<&str> = anthropic["essential"]
-        .as_array()
-        .expect("essential array")
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert!(essential.contains(&"docx"), "essential: {essential:?}");
+    assert!(sources.is_empty(), "sources: {sources:?}");
 }
 
 #[tokio::test]
@@ -261,7 +250,7 @@ async fn skills_add_rejects_empty_skills() {
         .await
         .post(format!("{}/v1/agent/skills/add", harness.base_url))
         .header("Authorization", admin_bearer())
-        .json(&serde_json::json!({ "source": "anthropic", "skills": [] }))
+        .json(&serde_json::json!({ "source": "github:example", "skills": [] }))
         .send()
         .await
         .expect("send add");
@@ -285,7 +274,7 @@ async fn skills_add_rejects_unsupported_agent() {
         .await
         .post(format!("{}/v1/agent/skills/add", harness.base_url))
         .header("Authorization", admin_bearer())
-        .json(&serde_json::json!({ "source": "anthropic", "skills": ["docx"] }))
+        .json(&serde_json::json!({ "source": "github:example", "skills": ["docx"] }))
         .send()
         .await
         .expect("send add");
@@ -446,24 +435,16 @@ async fn skills_source_add_persists_and_appears_in_catalog() {
         .iter()
         .find(|source| source["alias"] == "my-org")
         .expect("user source present in catalog");
-    assert_eq!(mine["catalog"], false);
-    assert_eq!(mine["trusted"], true);
-    assert_eq!(mine["repo"], "my-org/skills");
-}
-
-#[tokio::test]
-async fn skills_source_add_rejects_catalog_alias() {
-    let harness = AgentHarness::spawn().await;
-    let response = http()
-        .await
-        .post(format!("{}/v1/agent/skills/sources/add", harness.base_url))
-        .header("Authorization", admin_bearer())
-        .json(&serde_json::json!({ "alias": "anthropic", "github": "x/skills" }))
-        .send()
-        .await
-        .expect("send add");
-
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        mine,
+        &serde_json::json!({
+            "id": "my-org",
+            "alias": "my-org",
+            "name": "my-org (configured source)",
+            "repo": "my-org/skills",
+            "trusted": true
+        })
+    );
 }
 
 #[tokio::test]
@@ -584,7 +565,6 @@ async fn skills_surface_survives_invalid_source_entry_and_remove_heals_it() {
         .as_array()
         .expect("sources array")
         .iter()
-        .filter(|source| source["catalog"] == false)
         .filter_map(|source| source["alias"].as_str())
         .collect();
     assert_eq!(aliases, ["my-org"], "catalog: {catalog}");

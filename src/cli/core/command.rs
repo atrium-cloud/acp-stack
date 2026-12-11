@@ -153,8 +153,8 @@ pub(crate) enum Command {
     #[command(after_help = "Examples:
   acps skills list
   acps skills catalog
-  acps skills add anthropic docx pptx xlsx pdf
-  acps skills remove docx")]
+  acps skills add github:my-org my-skill
+  acps skills remove my-skill")]
     Skills {
         #[command(subcommand)]
         command: SkillCommand,

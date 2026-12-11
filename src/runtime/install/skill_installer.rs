@@ -19,9 +19,6 @@ use crate::config::{DEFAULT_SKILL_SOURCE_BRANCH, UserSkillSource};
 use crate::error::{Result, StackError};
 use crate::runtime::agent::config_io::WorkloadHome;
 use crate::runtime::install::agent_registry::{RegistryCatalog, RegistryEntry};
-use crate::runtime::install::skill_registry::{
-    CatalogSkill, SkillCatalog, SkillDirectory, SkillSource,
-};
 use crate::runtime::workspace_sources::safe_download::{DownloadOpts, download_to_file};
 use crate::runtime::workspace_sources::safe_extract::{ExtractOpts, extract_archive};
 use crate::workload_fs::EntryKind;
@@ -35,10 +32,7 @@ pub use self::remove::*;
 pub use self::source::*;
 pub use self::types::*;
 pub(crate) use self::validate::validate_install_target_name;
-use self::validate::{
-    validate_github_owner, validate_registry_relative_path, validate_skill_name,
-    validate_skill_selector,
-};
+use self::validate::{validate_github_owner, validate_skill_name};
 
 pub const SOURCE_CUSTOM_GITHUB_PREFIX: &str = "github:";
 const CUSTOM_SKILLS_REPO: &str = "skills";

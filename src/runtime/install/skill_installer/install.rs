@@ -1,4 +1,4 @@
-//! The install flow: selector parsing, archive fetch, and the copy into an
+//! The install flow: name parsing, archive fetch, and the copy into an
 //! agent's shared install root.
 
 use super::*;
@@ -14,7 +14,7 @@ pub fn parse_skill_names(values: &[String]) -> Result<Vec<String>> {
                     name: raw.to_owned(),
                 });
             }
-            validate_skill_selector(name)?;
+            validate_skill_name(name)?;
             if !seen.insert(name.to_owned()) {
                 return Err(StackError::SkillInstallFailed {
                     reason: format!("duplicate skill `{name}`"),
@@ -32,7 +32,7 @@ pub fn install_from_github(
     destination_root: &Path,
     skill_names: &[String],
 ) -> Result<SkillInstallReport> {
-    validate_requested_skills(source, skill_names)?;
+    parse_skill_names(skill_names)?;
     let (_tempdir, archive_root) = fetch_and_extract_source(source)?;
     install_from_extracted_root(
         source,
@@ -55,8 +55,7 @@ pub fn fetch_and_extract_source(
     })?;
     let archive_path = tempdir.path().join("skills.tar.gz");
     let extract_dir = tempdir.path().join("extract");
-    let reference = source_archive_reference(source);
-    let archive_url = format!("{}/archive/{reference}.tar.gz", source.url);
+    let archive_url = format!("{}/archive/{}.tar.gz", source.url, source.branch);
     let download_opts = DownloadOpts {
         max_bytes: GITHUB_ARCHIVE_MAX_BYTES,
         ..DownloadOpts::default()
@@ -83,12 +82,7 @@ pub fn install_from_extracted_root(
     destination_root: &Path,
     skill_names: &[String],
 ) -> Result<SkillInstallReport> {
-    if source.descriptor != SKILL_DESCRIPTOR {
-        return Err(StackError::SkillInstallFailed {
-            reason: format!("skill source `{}` descriptor is not SKILL.md", source.id),
-        });
-    }
-    let names = validate_requested_skills(source, skill_names)?;
+    let names = parse_skill_names(skill_names)?;
     if names.is_empty() {
         return Ok(SkillInstallReport {
             source_id: source.id.clone(),
@@ -103,53 +97,6 @@ pub fn install_from_extracted_root(
         resolved.push((name, source_dir));
     }
     install_resolved_skill_dirs(&source.id, workload, destination_root, resolved)
-}
-
-pub fn validate_requested_skills(
-    source: &ResolvedSkillSource,
-    skill_names: &[String],
-) -> Result<Vec<String>> {
-    let selectors = parse_skill_names(skill_names)?;
-    let mut install_names = HashSet::<String>::new();
-    for selector in &selectors {
-        let name = if source.catalog_managed {
-            source
-                .indexed_skills
-                .iter()
-                .find(|skill| skill.selector == *selector)
-                .map(|skill| skill.name.as_str())
-                .ok_or_else(|| StackError::SkillInstallSkillMissing {
-                    source_id: source.id.clone(),
-                    skill: selector.clone(),
-                })?
-        } else {
-            validate_skill_name(selector)?;
-            selector
-        };
-        validate_install_target_name(name)?;
-        if let Some(existing) = install_names
-            .iter()
-            .find(|existing| install_target_names_overlap(existing, name))
-        {
-            return Err(StackError::SkillInstallFailed {
-                reason: format!(
-                    "selected skills resolve to overlapping install paths `{existing}` and `{name}`"
-                ),
-            });
-        }
-        install_names.insert(name.to_owned());
-    }
-    Ok(selectors)
-}
-
-pub(crate) fn install_target_names_overlap(left: &str, right: &str) -> bool {
-    left == right
-        || right
-            .strip_prefix(left)
-            .is_some_and(|suffix| suffix.starts_with('/'))
-        || left
-            .strip_prefix(right)
-            .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
 fn install_resolved_skill_dirs(
@@ -229,7 +176,6 @@ fn install_resolved_skill_dirs(
 }
 
 pub fn all_skills_installed(
-    source: &ResolvedSkillSource,
     workload: &WorkloadHome,
     destination_root: &Path,
     skill_names: &[String],
@@ -241,10 +187,7 @@ pub fn all_skills_installed(
         return false;
     }
     parse_skill_names(skill_names).is_ok_and(|names| {
-        names.iter().all(|selector| {
-            let Some(name) = install_name_for_selector(source, selector) else {
-                return false;
-            };
+        names.iter().all(|name| {
             matches!(
                 existing_target_state(workload, &destination_root.join(name)),
                 Ok(ExistingTargetState::AlreadyInstalled)

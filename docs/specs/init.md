@@ -75,11 +75,10 @@ The operator-facing sequence, in order:
     a. Standard setup
         - Install essential dependencies including `python` 3.14 and `git` (yes/no); Node.js comes from the [managed runtime](runtime.md#managed-node-runtime)
         - Install `browser-use` (yes/no)
-        - Add essential agent skills (yes/no) -(if yes)-> add Anthropic `docx`, `pptx`, `xlsx`, and `pdf`, plus OpenAI plugin skills `gh-address-comments`, `gh-fix-ci`, `github`, and `yeet`
         - Add data sources (now/later) -(if now)-> add a local path, HTTPS archive/download, or S3 bucket
     b. Advanced setup
         - Install custom dependencies (add dependency/skip)
-        - Add agent skills (now/later) -(if now)-> search the checked-in reviewed skill sources
+        - Add agent skills (now/later) -(if now)-> enter a GitHub owner or `owner/repo`
         - Add agent env (now/later)
         - Add data sources (now/later) -(if now)-> add a local path, HTTPS archive/download, or S3 bucket
     MCP prompting runs after agent install as its own step (step 12); flag-declared MCP servers (`--mcp-stdio`, `--mcp-http`, `--mcp-preset`) still land in the starter config here.
@@ -94,9 +93,9 @@ The operator-facing sequence, in order:
         - Re-confirming the same agent preserves policy.
         - Switching agents resets to the supported-agent default.
 6. Agent Skills selection (interactive, when selected).
-    - Choose a reviewed catalog source or `github:<owner>`.
-    - Choose individual skill selectors to install before testflight.
-    - `--skills-source`, `--skills`, and `--no-skills` drive this without prompts.
+    - Enter a GitHub owner (`<owner>/skills`) or `owner/repo`; blank skips.
+    - Enter direct skill names to install before testflight.
+    - `--skills-source`, `--skills`, and `--no-skills` drive this without prompts, including configured aliases and `github:<owner>[/<repo>]` references.
 7. Secrets and auth.
     - Generate session and admin API keys when no auth verifier rows exist.
     - Preserve existing verifier rows on re-run.

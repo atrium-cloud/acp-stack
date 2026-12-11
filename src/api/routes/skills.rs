@@ -22,9 +22,7 @@ use crate::runtime::install::skill_installer::{
     expand_agent_skills_install_dir, fetch_and_extract_source, inspect_source,
     install_from_extracted_root, link_agent_skills_best_effort, list_installed_skills,
     parse_skill_names, remove_agent_skill, resolve_source_ref, validate_install_target_name,
-    validate_requested_skills,
 };
-use crate::runtime::install::skill_registry::SkillCatalog;
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct SkillsListResponse {
@@ -58,69 +56,43 @@ pub(crate) async fn skills_list_handler(
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct SkillsCatalogResponse {
-    sources: Vec<SkillCatalogSourceJson>,
+    sources: Vec<ConfiguredSkillSourceJson>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-pub(crate) struct SkillCatalogSourceJson {
+pub(crate) struct ConfiguredSkillSourceJson {
     id: String,
     alias: String,
     name: String,
     /// `owner/repo`, the GitHub source of the skills.
     repo: String,
-    /// True for the embedded curated catalog; false for user-declared sources.
-    catalog: bool,
     trusted: bool,
-    /// Selectors accepted by `add` (indexed catalog sources only; empty for
-    /// user sources, where `source get` enumerates those live).
-    skills: Vec<String>,
-    /// Subset of `skills` installed by the Standard Setup essentials step.
-    essential: Vec<String>,
 }
 
 pub(crate) async fn skills_catalog_handler(
     State(state): State<AppState>,
 ) -> std::result::Result<ApiSuccess<SkillsCatalogResponse>, StackError> {
     let config = Config::load_lenient_from_path(&state.runtime_paths.config_path)?;
-    let catalog = SkillCatalog::load_embedded()?;
-    let mut sources = catalog
-        .sources()
+    let sources = config
+        .skills
+        .sources
         .iter()
-        .map(|source| SkillCatalogSourceJson {
-            id: source.id.clone(),
+        .map(|source| ConfiguredSkillSourceJson {
+            id: source.alias.clone(),
             alias: source.alias.clone(),
-            name: source.name.clone(),
-            repo: format!("{}/{}", source.owner, source.repo),
-            catalog: true,
+            name: format!("{} (configured source)", source.alias),
+            repo: source.github.clone(),
             trusted: source.trusted,
-            skills: source
-                .indexed_skills
-                .iter()
-                .map(|skill| skill.selector.clone())
-                .collect(),
-            essential: source.essential_skills.clone(),
         })
-        .collect::<Vec<_>>();
-    for user in &config.skills.sources {
-        sources.push(SkillCatalogSourceJson {
-            id: user.alias.clone(),
-            alias: user.alias.clone(),
-            name: format!("{} (user source)", user.alias),
-            repo: user.github.clone(),
-            catalog: false,
-            trusted: user.trusted,
-            skills: Vec::new(),
-            essential: Vec::new(),
-        });
-    }
+        .collect();
     Ok(ApiSuccess::new(SkillsCatalogResponse { sources }))
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(crate) struct SkillsAddRequest {
-    /// Catalog alias, a configured user alias, or `github:<owner>[/<repo>]`.
+    /// Configured user alias or `github:<owner>[/<repo>]`.
     source: String,
-    /// Skill selectors; comma-separated values in an entry are also accepted.
+    /// Skill names; comma-separated values in an entry are also accepted.
     #[serde(default)]
     skills: Vec<String>,
 }
@@ -147,13 +119,11 @@ pub(crate) async fn skills_add_handler(
     if agent_install_dir(entry).is_none() {
         return Err(unsupported_skills_agent_error(&config.agent.id));
     }
-    let catalog = SkillCatalog::load_embedded()?;
-    let source = resolve_source_ref(&body.source, &config.skills.sources, &catalog)?;
+    let source = resolve_source_ref(&body.source, &config.skills.sources)?;
     if body.skills.is_empty() {
         return Err(StackError::MissingField { field: "skills" });
     }
     let skills = parse_skill_names(&body.skills)?;
-    validate_requested_skills(&source, &skills)?;
 
     // Fetch outside the config-mutation lock: it can stall to the read timeout,
     // which must not block `agent switch` or other config writers.
@@ -323,7 +293,7 @@ async fn record_skill_event(state: &AppState, kind: &str, payload: serde_json::V
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub(crate) struct SkillSourceGetQuery {
-    /// Catalog alias, configured user alias, or `github:<owner>[/<repo>]`.
+    /// Configured user alias or `github:<owner>[/<repo>]`.
     source: String,
 }
 
@@ -333,8 +303,6 @@ pub(crate) struct SkillSourceGetResponse {
     /// `owner/repo`.
     repo: String,
     branch: String,
-    /// True for the curated catalog; false for user/ad-hoc sources.
-    catalog: bool,
     trusted: bool,
     skills: Vec<SkillMetadata>,
 }
@@ -344,28 +312,17 @@ pub(crate) async fn skills_source_get_handler(
     Query(query): Query<SkillSourceGetQuery>,
 ) -> std::result::Result<ApiSuccess<SkillSourceGetResponse>, StackError> {
     let config = Config::load_lenient_from_path(&state.runtime_paths.config_path)?;
-    let catalog = SkillCatalog::load_embedded()?;
-    let source = resolve_source_ref(&query.source, &config.skills.sources, &catalog)?;
-    // Trust follows whichever source `resolve_source_ref` picked; catalog wins
-    // over a colliding user alias.
-    let trusted = if source.catalog_managed {
-        catalog
-            .lookup_alias(query.source.trim())
-            .map(|catalog_source| catalog_source.trusted)
-            .unwrap_or(true)
-    } else {
-        config
-            .skills
-            .sources
-            .iter()
-            .find(|user| user.alias == query.source.trim())
-            .map(|user| user.trusted)
-            .unwrap_or(false)
-    };
+    let source = resolve_source_ref(&query.source, &config.skills.sources)?;
+    let trusted = config
+        .skills
+        .sources
+        .iter()
+        .find(|user| user.alias == query.source.trim())
+        .map(|user| user.trusted)
+        .unwrap_or(false);
     let id = source.id.clone();
     let repo = format!("{}/{}", source.owner, source.repo);
     let branch = source.branch.clone();
-    let catalog_managed = source.catalog_managed;
     // Downloads and extracts the source archive, so run it off the async runtime.
     let skills = tokio::task::spawn_blocking(move || inspect_source(&source))
         .await
@@ -376,7 +333,6 @@ pub(crate) async fn skills_source_get_handler(
         id,
         repo,
         branch,
-        catalog: catalog_managed,
         trusted,
         skills,
     }))
@@ -410,18 +366,8 @@ pub(crate) async fn skills_source_add_handler(
     let _mutation = state.lock_agent_config_mutation().await?;
     let (mut config, dropped) =
         Config::load_lenient_from_path_reporting(&state.runtime_paths.config_path)?;
-    // Reject shadowing a curated catalog alias. Lives here because the config
-    // layer deliberately does not load the catalog.
-    let catalog = SkillCatalog::load_embedded()?;
-    let alias = body.alias.trim().to_owned();
-    if catalog.lookup_alias(&alias).is_some() {
-        return Err(StackError::InvalidParam {
-            field: "alias",
-            reason: format!("`{alias}` is a built-in catalog alias"),
-        });
-    }
     let source = UserSkillSource {
-        alias,
+        alias: body.alias.trim().to_owned(),
         github: body.github.trim().to_owned(),
         branch: body
             .branch

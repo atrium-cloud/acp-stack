@@ -11,14 +11,12 @@ use acp_stack::runtime::agent::provider_keys::{ProviderEnvMapping, ProviderKeyMa
 use acp_stack::runtime::install::agent_registry::{
     AdapterSpec, GithubInstall, InstallSet, RegistryCatalog, RegistryEntry, github_repo_from_url,
 };
-use acp_stack::runtime::install::skill_registry::SkillCatalog;
 use serde::Deserialize;
 use serde_json::Value;
 
 const AGENTS_TOML: &str = include_str!("../../../data/agents.toml");
 const ENV_VARS_TOML: &str = include_str!("../../../data/env_vars.toml");
 const PROVIDERS_TOML: &str = include_str!("../../../data/providers.toml");
-const SKILLS_TOML: &str = include_str!("../../../data/skills.toml");
 
 const ACP_REGISTRY_REPO: &str = "agentclientprotocol/registry";
 const ACP_REGISTRY_ASSET: &str = "registry.json";
@@ -60,13 +58,11 @@ fn run() -> Result<Report, Box<dyn Error>> {
 
     let agents = RegistryCatalog::from_toml(AGENTS_TOML)?;
     let provider_mapping = ProviderKeyMapping::from_toml_parts(ENV_VARS_TOML, PROVIDERS_TOML)?;
-    let skills = SkillCatalog::from_toml(SKILLS_TOML)?;
-    report.ok("embedded data parsers accepted agents/providers/env-vars/skills");
+    report.ok("embedded data parsers accepted agents/providers/env-vars");
 
     check_acp_registry(&http, &agents, &mut report)?;
     check_npm_packages(&http, &agents, &mut report)?;
     check_github_release_assets(&http, &agents, &mut report)?;
-    check_skill_sources(&http, &skills, &mut report)?;
     check_provider_sources(&http, &provider_mapping, &mut report)?;
 
     Ok(report)
@@ -191,67 +187,6 @@ fn check_github_release_assets(
     }
     if checks.is_empty() {
         report.info("no GitHub release install specs declared");
-    }
-    Ok(())
-}
-
-fn check_skill_sources(
-    http: &Http,
-    catalog: &SkillCatalog,
-    report: &mut Report,
-) -> Result<(), Box<dyn Error>> {
-    for source in catalog.sources() {
-        let repo = format!("{}/{}", source.owner, source.repo);
-        let branch: GithubCommit = http.github_json(&format!(
-            "/repos/{repo}/commits/{}",
-            source.branch.trim_matches('/')
-        ))?;
-        report.ok(format!(
-            "skill source `{}` branch `{}` exists at {}",
-            source.id, source.branch, branch.sha
-        ));
-
-        if let Some(commit) = source.verified_commit.as_deref() {
-            let verified: GithubCommit =
-                http.github_json(&format!("/repos/{repo}/commits/{commit}"))?;
-            report.ok(format!(
-                "skill source `{}` pinned commit exists at {}",
-                source.id, verified.sha
-            ));
-            if verified.sha != branch.sha {
-                report.manual(format!(
-                    "skill source `{}` branch head is {}; pinned reviewed commit is {}",
-                    source.id, branch.sha, verified.sha
-                ));
-            }
-        }
-        if let Some(commit) = source.indexed_commit.as_deref() {
-            let indexed: GithubCommit =
-                http.github_json(&format!("/repos/{repo}/commits/{commit}"))?;
-            report.ok(format!(
-                "skill source `{}` indexed commit exists at {}",
-                source.id, indexed.sha
-            ));
-        }
-
-        let directory_ref = source
-            .indexed_commit
-            .as_deref()
-            .or(source.verified_commit.as_deref())
-            .unwrap_or(&source.branch);
-        for directory in &source.directories {
-            let path = directory.path.trim_matches('/');
-            let endpoint = if path.is_empty() {
-                format!("/repos/{repo}/contents?ref={directory_ref}")
-            } else {
-                format!("/repos/{repo}/contents/{path}?ref={directory_ref}")
-            };
-            let _: Value = http.github_json(&endpoint)?;
-            report.ok(format!(
-                "skill source `{}` directory `{}` exists at `{directory_ref}`",
-                source.id, directory.path
-            ));
-        }
     }
     Ok(())
 }
@@ -986,11 +921,6 @@ struct GithubAsset {
     name: String,
     #[serde(default)]
     browser_download_url: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GithubCommit {
-    sha: String,
 }
 
 #[cfg(test)]
