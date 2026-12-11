@@ -33,7 +33,11 @@ pub(crate) fn write_installed_skill(root: &Path, name: &str, descriptor: &str) {
     std::fs::write(skill_dir.join(SKILL_DESCRIPTOR), descriptor).expect("descriptor");
     std::fs::write(skill_dir.join("script.sh"), "true\n").expect("script");
     // Mirrors the install-time marker; removal refuses directories without it.
-    std::fs::write(skill_dir.join(MANAGED_SKILL_MARKER), "test-source\n").expect("marker");
+    std::fs::write(
+        skill_dir.join(MANAGED_SKILL_MARKER),
+        "test-source\ntest-owner/skills\n",
+    )
+    .expect("marker");
 }
 
 pub(crate) fn write_skill_with_frontmatter(root: &Path, path: &str, name: &str) {

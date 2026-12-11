@@ -30,6 +30,7 @@ fn install_from_extracted_root_copies_multiple_skills() {
     write_skill(archive.path(), "skills", "repo-map");
     write_skill(archive.path(), "skills", "code-review");
     let destination = canonical_temp_home(&home).join(".agents/skills");
+    let catalog = RegistryCatalog::load_embedded().expect("registry");
 
     let report = install_from_extracted_root(
         &source(),
@@ -39,6 +40,8 @@ fn install_from_extracted_root_copies_multiple_skills() {
         &["repo-map,code-review".to_owned()],
     )
     .expect("install");
+    let listed =
+        list_installed_skills(&home_workload(&home), opencode_entry(&catalog)).expect("list");
 
     assert_eq!(report.installed.len(), 2);
     assert!(
@@ -51,7 +54,15 @@ fn install_from_extracted_root_copies_multiple_skills() {
     assert_eq!(
         std::fs::read_to_string(destination.join("repo-map").join(MANAGED_SKILL_MARKER))
             .expect("marker"),
-        "openai-skills\n"
+        "openai-skills\nopenai/skills\n"
+    );
+    let provenance = listed
+        .iter()
+        .map(|skill| (skill.source.as_deref(), skill.repo.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        provenance,
+        [(Some("openai-skills"), Some("openai/skills")); 2]
     );
 }
 

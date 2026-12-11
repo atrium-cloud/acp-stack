@@ -341,7 +341,11 @@ pub fn write_installed_skill(root: &std::path::Path, name: &str, descriptor: &st
     std::fs::write(skill_dir.join("SKILL.md"), descriptor).expect("descriptor");
     std::fs::write(skill_dir.join("script.sh"), "true\n").expect("script");
     // Removal refuses directories without this install-time marker.
-    std::fs::write(skill_dir.join(".acp-stack-managed"), "test-source\n").expect("marker");
+    std::fs::write(
+        skill_dir.join(".acp-stack-managed"),
+        "test-source\ntest-owner/skills\n",
+    )
+    .expect("marker");
 }
 
 pub fn write_kimi_registry_override(config_dir: &std::path::Path) {

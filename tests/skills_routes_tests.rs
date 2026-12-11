@@ -125,6 +125,7 @@ async fn skills_list_returns_installed_skills_sorted() {
     assert_eq!(names, ["code-review", "repo-map"]);
     for skill in body["data"]["skills"].as_array().expect("skills array") {
         assert_eq!(skill["source"], "test-source", "skill: {skill}");
+        assert_eq!(skill["repo"], "test-owner/skills", "skill: {skill}");
     }
 }
 
@@ -151,6 +152,7 @@ async fn skills_list_omits_source_for_unmanaged_skill() {
     let skill = &body["data"]["skills"].as_array().expect("skills array")[0];
     assert_eq!(skill["name"], "hand-made");
     assert!(skill["source"].is_null(), "skill: {skill}");
+    assert!(skill["repo"].is_null(), "skill: {skill}");
 }
 
 #[tokio::test]

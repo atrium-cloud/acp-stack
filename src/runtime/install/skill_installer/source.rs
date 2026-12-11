@@ -64,7 +64,7 @@ fn github_repo_source(
     }
 }
 
-fn split_owner_repo(github: &str) -> Result<(String, String)> {
+pub(super) fn split_owner_repo(github: &str) -> Result<(String, String)> {
     let mut parts = github.splitn(3, '/');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(owner), Some(repo), None) => {

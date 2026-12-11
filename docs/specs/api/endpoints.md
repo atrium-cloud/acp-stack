@@ -621,8 +621,9 @@ All skill routes load config leniently, dropping individually invalid `[[skills.
 
 - Tier: `session`
 - Request: none.
-- Response: `{ "agent_id", "supported", "install_dir"?, "skills": [{ "name", "path", "source"? }] }`.
+- Response: `{ "agent_id", "supported", "install_dir"?, "skills": [{ "name", "path", "source"?, "repo"? }] }`.
     - `source` is the source id recorded in the skill's managed marker at install time. It is absent for skills the user placed in the install root by hand (which `remove` refuses to delete).
+    - `repo` is the GitHub `owner/repo` recorded alongside `source`, present when the marker carries a valid one.
     - `supported` is false and `skills` empty for an agent that is not a managed skills target.
 - Notes: lists Agent Skills installed for the active agent.
 

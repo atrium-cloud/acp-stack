@@ -7593,13 +7593,19 @@
               "string",
               "null"
             ]
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "name",
           "path"
         ],
-        "description": "One entry in the day-2 list surface. Unlike [`SkillInstallEntry`] it\ncarries provenance: the source id recorded in the managed marker at\ninstall time, absent for skills the user placed in the install root by\nhand (which `remove` will refuse to delete)."
+        "description": "One entry in the day-2 list surface. Unlike [`SkillInstallEntry`] it\ncarries provenance: the source id and GitHub `owner/repo` recorded in the\nmanaged marker at install time, absent for skills the user placed in the\ninstall root by hand (which `remove` will refuse to delete)."
       },
       "SkillsRemoveResponse": {
         "type": "object",

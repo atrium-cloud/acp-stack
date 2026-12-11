@@ -176,7 +176,7 @@ fn port_skill_directories_overwrite_keeps_the_source_marker_and_drops_the_backup
     assert_eq!(
         std::fs::read_to_string(target.join("repo-map").join(MANAGED_SKILL_MARKER))
             .expect("marker"),
-        "test-source\n"
+        "test-source\ntest-owner/skills\n"
     );
     let leftovers = std::fs::read_dir(&target)
         .expect("target listing")

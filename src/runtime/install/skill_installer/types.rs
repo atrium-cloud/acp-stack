@@ -27,15 +27,17 @@ pub struct SkillInstallEntry {
 }
 
 /// One entry in the day-2 list surface. Unlike [`SkillInstallEntry`] it
-/// carries provenance: the source id recorded in the managed marker at
-/// install time, absent for skills the user placed in the install root by
-/// hand (which `remove` will refuse to delete).
+/// carries provenance: the source id and GitHub `owner/repo` recorded in the
+/// managed marker at install time, absent for skills the user placed in the
+/// install root by hand (which `remove` will refuse to delete).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct InstalledSkill {
     pub name: String,
     pub path: PathBuf,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]

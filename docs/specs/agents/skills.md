@@ -35,7 +35,7 @@ The link refresh is best-effort: a failed refresh still leaves the triggering op
 
 ## Proof Of Management
 
-Skills installed by acp-stack carry a `.acp-stack-managed` marker file. Its content is the installing source id, surfaced as `source` in the list output.
+Skills installed by acp-stack carry a `.acp-stack-managed` marker file. Its first line is the installing source id, surfaced as `source` in the list output. Its second line is that source's GitHub `owner/repo`, surfaced as `repo`.
 
 The marker lives inside the skill directory and travels with the files. Only marker-carrying directories count as managed; every other directory is user content, so removal is refused with a conflict and the directory stays intact.
 

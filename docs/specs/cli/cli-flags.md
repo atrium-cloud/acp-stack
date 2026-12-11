@@ -730,7 +730,7 @@ acps skills source remove <alias> [--admin-key <key>]
 
 ### Output
 
-- `list` shows the skills installed for the active agent, each with the source it was installed from. The source is read from the managed marker; hand-placed folders show `(unmanaged)`.
+- `list` shows the skills installed for the active agent, each with the source and GitHub `owner/repo` it was installed from. Both are read from the managed marker; hand-placed folders show `(unmanaged)`.
 - `catalog` prints configured user sources. Enumerate their skills live with `source get`.
 - Reads use `--session-key`/`ACP_STACK_SESSION_KEY`, falling back to the local read-only socket when `[local].session_auth = "keyless"` is active.
 - `add` installs one or more skills; already-installed skills are skipped. `remove` uninstalls one skill. Removal needs no confirmation: only skills installed by acp-stack can be removed, and they are re-downloadable via `add`. Both mutations require the admin key and refresh the harness link directory afterward.

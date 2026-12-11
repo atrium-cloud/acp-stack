@@ -96,11 +96,11 @@ pub fn install_from_extracted_root(
         let (name, source_dir) = find_skill_dir(source, archive_root, &selector)?;
         resolved.push((name, source_dir));
     }
-    install_resolved_skill_dirs(&source.id, workload, destination_root, resolved)
+    install_resolved_skill_dirs(source, workload, destination_root, resolved)
 }
 
 fn install_resolved_skill_dirs(
-    source_id: &str,
+    source: &ResolvedSkillSource,
     workload: &WorkloadHome,
     destination_root: &Path,
     resolved_skills: Vec<(String, PathBuf)>,
@@ -146,7 +146,7 @@ fn install_resolved_skill_dirs(
                             &install.source_dir,
                             &install.target_dir,
                             &install.name,
-                            Some(source_id),
+                            Some(source),
                         )
                         .map(|()| SkillInstallEntry {
                             name: install.name,
@@ -168,7 +168,7 @@ fn install_resolved_skill_dirs(
     installed.sort_by(|left, right| left.name.cmp(&right.name));
     skipped.sort_by(|left, right| left.name.cmp(&right.name));
     Ok(SkillInstallReport {
-        source_id: source_id.to_owned(),
+        source_id: source.id.clone(),
         destination_root: destination_root.to_path_buf(),
         installed,
         skipped,

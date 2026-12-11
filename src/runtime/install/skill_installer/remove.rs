@@ -21,8 +21,13 @@ pub fn list_installed_skills(
     let mut skills = candidates
         .into_iter()
         .map(|(name, path)| {
-            let source = read_managed_marker_source(workload, &path);
-            InstalledSkill { name, path, source }
+            let (source, repo) = read_managed_marker(workload, &path);
+            InstalledSkill {
+                name,
+                path,
+                source,
+                repo,
+            }
         })
         .collect::<Vec<_>>();
     skills.sort_by(|left, right| left.name.cmp(&right.name));

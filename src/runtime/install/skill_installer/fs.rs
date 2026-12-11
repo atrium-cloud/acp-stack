@@ -27,10 +27,11 @@ const SKILL_TREE_COPY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 pub(super) fn write_managed_marker(
     workload: &WorkloadHome,
     target_dir: &Path,
-    source_id: &str,
+    source: &ResolvedSkillSource,
 ) -> Result<()> {
     let marker = target_dir.join(MANAGED_SKILL_MARKER);
-    workload.write_atomic(&marker, format!("{source_id}\n").into_bytes())
+    let content = format!("{}\n{}/{}\n", source.id, source.owner, source.repo);
+    workload.write_atomic(&marker, content.into_bytes())
 }
 
 pub(super) fn has_managed_marker(workload: &WorkloadHome, target_dir: &Path) -> bool {
@@ -51,38 +52,51 @@ pub(super) fn has_managed_marker(workload: &WorkloadHome, target_dir: &Path) -> 
     }
 }
 
-/// Source id recorded in the managed marker, or `None` for hand-placed skills;
-/// a bad marker degrades to `None` rather than failing the whole listing.
-pub(super) fn read_managed_marker_source(
+/// Source id and GitHub `owner/repo` recorded in the managed marker, both `None` for
+/// hand-placed skills; a bad marker degrades to `None` rather than failing the whole listing.
+pub(super) fn read_managed_marker(
     workload: &WorkloadHome,
     target_dir: &Path,
-) -> Option<String> {
+) -> (Option<String>, Option<String>) {
     if !has_managed_marker(workload, target_dir) {
-        return None;
+        return (None, None);
     }
     let marker = target_dir.join(MANAGED_SKILL_MARKER);
     let content = workload.read(&marker).and_then(|content| {
         String::from_utf8(content.unwrap_or_default())
             .map_err(|source| skill_io_err("decode managed marker", &marker, source))
     });
-    match content {
-        Ok(content) => {
-            let source_id = content.trim();
-            if source_id.is_empty() {
-                None
-            } else {
-                Some(source_id.to_owned())
-            }
-        }
-        Err(source) => {
+    let content = match content {
+        Ok(content) => content,
+        Err(error) => {
             tracing::warn!(
                 marker = %marker.display(),
-                %source,
+                %error,
                 "failed to read managed skill marker; omitting source provenance"
             );
-            None
+            return (None, None);
         }
-    }
+    };
+    let mut lines = content.lines().map(str::trim);
+    let Some(source_id) = lines.next().filter(|line| !line.is_empty()) else {
+        return (None, None);
+    };
+    let repo =
+        lines
+            .next()
+            .filter(|line| !line.is_empty())
+            .and_then(|line| match split_owner_repo(line) {
+                Ok(_) => Some(line.to_owned()),
+                Err(error) => {
+                    tracing::warn!(
+                        marker = %marker.display(),
+                        %error,
+                        "managed skill marker records an invalid GitHub repository; omitting it"
+                    );
+                    None
+                }
+            });
+    (Some(source_id.to_owned()), repo)
 }
 
 pub(super) fn ensure_no_installed_skill_ancestor(
@@ -179,11 +193,11 @@ pub(super) fn copy_skill_dir_atomically(
     source_dir: &Path,
     target_dir: &Path,
     skill_name: &str,
-    managed_source: Option<&str>,
+    managed_source: Option<&ResolvedSkillSource>,
 ) -> Result<()> {
     let staging = staging_path(target_dir, skill_name, "")?;
     let staged = match managed_source {
-        Some(source_id) => handoff_tree(
+        Some(source) => handoff_tree(
             workload.executor(),
             source_dir,
             workload.home(),
@@ -197,7 +211,7 @@ pub(super) fn copy_skill_dir_atomically(
                 timeout: SKILL_TREE_COPY_TIMEOUT,
             },
         )
-        .and_then(|_| write_managed_marker(workload, &staging, source_id)),
+        .and_then(|_| write_managed_marker(workload, &staging, source)),
         None => copy_dir_recursive(workload, source_dir, &staging),
     };
     let staging = workload.relative(&staging)?;

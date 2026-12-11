@@ -288,9 +288,11 @@ fn print_list(data: &Value) {
     println!("skills: {} installed", skills.len());
     for skill in &skills {
         if let Some(name) = skill.get("name").and_then(Value::as_str) {
-            match skill.get("source").and_then(Value::as_str) {
-                Some(source) => println!("  {name} ({source})"),
-                None => println!("  {name} (unmanaged)"),
+            let repo = skill.get("repo").and_then(Value::as_str);
+            match (skill.get("source").and_then(Value::as_str), repo) {
+                (Some(source), Some(repo)) => println!("  {name} ({source}, {repo})"),
+                (Some(source), None) => println!("  {name} ({source})"),
+                (None, _) => println!("  {name} (unmanaged)"),
             }
         }
     }

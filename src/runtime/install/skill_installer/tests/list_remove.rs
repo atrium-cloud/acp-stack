@@ -29,11 +29,10 @@ fn list_installed_skills_returns_sorted_flat_and_nested() {
     let names = skills.iter().map(|s| s.name.as_str()).collect::<Vec<_>>();
     assert_eq!(names, ["code-review", "contact-center/android", "repo-map"]);
     assert_eq!(skills[2].path, install_root.join("repo-map"));
-    assert!(
-        skills
-            .iter()
-            .all(|skill| skill.source.as_deref() == Some("test-source"))
-    );
+    assert!(skills.iter().all(|skill| {
+        skill.source.as_deref() == Some("test-source")
+            && skill.repo.as_deref() == Some("test-owner/skills")
+    }));
 }
 
 #[test]
@@ -60,16 +59,46 @@ fn list_installed_skills_source_absent_for_unmanaged_or_empty_marker() {
 
     let sources = skills
         .iter()
-        .map(|skill| (skill.name.as_str(), skill.source.as_deref()))
+        .map(|skill| {
+            (
+                skill.name.as_str(),
+                skill.source.as_deref(),
+                skill.repo.as_deref(),
+            )
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         sources,
         [
-            ("blank-marker", None),
-            ("hand-made", None),
-            ("managed", Some("test-source")),
+            ("blank-marker", None, None),
+            ("hand-made", None, None),
+            ("managed", Some("test-source"), Some("test-owner/skills")),
         ]
     );
+}
+
+#[test]
+fn list_installed_skills_keeps_source_when_marker_repo_is_missing_or_invalid() {
+    let home = tempfile::tempdir().expect("home");
+    let catalog = RegistryCatalog::load_embedded().expect("registry");
+    let home_path = canonical_temp_home(&home);
+    let install_root = home_path.join(".agents/skills");
+    for (name, marker) in [
+        ("legacy", "openai-skills\n"),
+        ("bad-repo", "openai-skills\nopenai/skills/extra\n"),
+    ] {
+        write_installed_skill(&install_root, name, "# Skill\n");
+        std::fs::write(install_root.join(name).join(MANAGED_SKILL_MARKER), marker).expect("marker");
+    }
+
+    let skills =
+        list_installed_skills(&workload_at(&home_path), opencode_entry(&catalog)).expect("list");
+
+    let provenance = skills
+        .iter()
+        .map(|skill| (skill.source.as_deref(), skill.repo.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(provenance, [(Some("openai-skills"), None); 2]);
 }
 
 #[test]

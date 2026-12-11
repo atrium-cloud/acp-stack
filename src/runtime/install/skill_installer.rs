@@ -40,7 +40,8 @@ const CUSTOM_SKILLS_DIRECTORY: &str = "skills";
 const SKILL_DESCRIPTOR: &str = "SKILL.md";
 /// Marker file proving the runtime manages a skill dir. `remove` and
 /// switch-port overwrite refuse unmarked dirs, so hand-placed skills are never
-/// deleted; the content is the id of the source it came from.
+/// deleted; the content is the id of the source it came from, then that
+/// source's GitHub `owner/repo` on a second line.
 pub(crate) const MANAGED_SKILL_MARKER: &str = ".acp-stack-managed";
 const GITHUB_ARCHIVE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 
