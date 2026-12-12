@@ -12,9 +12,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, StackError};
 use crate::fs_util::{
-    atomic_write_owner_only, parent_dir, set_owner_only_file, validate_owner_only_regular_file,
-    write_new_file_owner_only,
+    acquire_exclusive_lock_file, atomic_write_owner_only, parent_dir, set_owner_only_file,
+    validate_owner_only_regular_file, write_new_file_owner_only,
 };
+
+const POST_QUANTUM_IDENTITY_PREFIX: &str = "AGE-SECRET-KEY-PQ-";
+const AGE_KEY_MIGRATION_LOCK_FILE_NAME: &str = ".age-key.lock";
 
 /// No-op guard at mutation call sites: auth keys live as state verifiers, so no secret-store name is reserved for auth.
 pub fn reject_auth_ref_mutation(_name: &str) -> Result<()> {
@@ -87,7 +90,7 @@ enum StagedManagedCredential {
 
 /// Loaded, decrypted view of the secret store; every mutation writes through to disk atomically.
 pub struct SecretStore {
-    identity: age::x25519::Identity,
+    identity: StoreIdentity,
     secrets: BTreeMap<String, String>,
     provider_credentials: BTreeMap<String, ProviderCredentialSet>,
     managed_state: BTreeMap<String, ManagedStateRecord>,
@@ -362,22 +365,17 @@ impl SecretStore {
             _ => {}
         }
 
-        let identity = if key_path.exists() {
+        let (identity, plaintext) = if key_path.exists() {
             // Repair owner-only mode before reading: this key decrypts every stored API key.
             set_owner_only_file(key_path)?;
-            load_identity(key_path)?
-        } else {
-            generate_identity(key_path)?
-        };
-
-        let plaintext = if store_path.exists() {
             set_owner_only_file(store_path)?;
-            decrypt_store(&identity, store_path)?
+            read_store_migrating(key_path, store_path)?
         } else {
+            let identity = generate_identity(key_path)?;
             let plaintext = StorePlaintext::default();
-            let ciphertext = encrypt_plaintext(&identity.to_public(), &plaintext)?;
+            let ciphertext = encrypt_plaintext(&identity, &plaintext)?;
             atomic_write_owner_only(store_path, &ciphertext)?;
-            plaintext
+            (identity, plaintext)
         };
 
         let store = Self {
@@ -404,8 +402,7 @@ impl SecretStore {
         let store_path = secret_store_path(home);
         validate_owner_only_regular_file(&key_path)?;
         validate_owner_only_regular_file(&store_path)?;
-        let identity = load_identity(&key_path)?;
-        let plaintext = decrypt_store(&identity, &store_path)?;
+        let (identity, plaintext) = read_store(&key_path, &store_path)?;
         let store = Self {
             identity,
             secrets: plaintext.secrets,
@@ -422,11 +419,10 @@ impl SecretStore {
         if key_path.exists() {
             set_owner_only_file(key_path)?;
         }
-        let identity = load_identity(key_path)?;
         if store_path.exists() {
             set_owner_only_file(store_path)?;
         }
-        let plaintext = decrypt_store(&identity, store_path)?;
+        let (identity, plaintext) = read_store_migrating(key_path, store_path)?;
 
         let store = Self {
             identity,
@@ -500,7 +496,7 @@ impl SecretStore {
             managed_state: self.managed_state.clone(),
         };
         plaintext.validate()?;
-        let ciphertext = encrypt_plaintext(&self.identity.to_public(), &plaintext)?;
+        let ciphertext = encrypt_plaintext(&self.identity, &plaintext)?;
         atomic_write_owner_only(&self.store_path, &ciphertext)?;
         self.secrets = secrets;
         self.provider_credentials = provider_credentials;
@@ -705,7 +701,7 @@ impl SecretStore {
             managed_state: managed_state.clone(),
         };
         plaintext.validate()?;
-        let ciphertext = encrypt_plaintext(&self.identity.to_public(), &plaintext)?;
+        let ciphertext = encrypt_plaintext(&self.identity, &plaintext)?;
         atomic_write_owner_only(&self.store_path, &ciphertext)?;
         self.provider_credentials = provider_credentials;
         self.managed_state = managed_state;
@@ -774,7 +770,7 @@ impl SecretStore {
                 managed_state: managed_state.clone(),
             };
             plaintext.validate()?;
-            let ciphertext = encrypt_plaintext(&self.identity.to_public(), &plaintext)?;
+            let ciphertext = encrypt_plaintext(&self.identity, &plaintext)?;
             atomic_write_owner_only(&self.store_path, &ciphertext)?;
             self.provider_credentials = provider_credentials;
             self.managed_state = managed_state;
@@ -1007,12 +1003,91 @@ impl SecretStore {
             managed_state: self.managed_state.clone(),
         };
         plaintext.validate()?;
-        let ciphertext = encrypt_plaintext(&self.identity.to_public(), &plaintext)?;
+        let ciphertext = encrypt_plaintext(&self.identity, &plaintext)?;
         atomic_write_owner_only(&self.store_path, &ciphertext)
     }
 }
 
-fn generate_identity(path: &Path) -> Result<age::x25519::Identity> {
+/// The identity a store is keyed by. `Classic` keys a store written before the post-quantum
+/// move; only a read-only open holds one, since every other open migrates it.
+enum StoreIdentity {
+    PostQuantum(age::pq::Identity),
+    Classic(age::x25519::Identity),
+}
+
+impl StoreIdentity {
+    fn encrypt(&self, plaintext: &[u8]) -> Result<Vec<u8>> {
+        Ok(match self {
+            Self::PostQuantum(identity) => age::encrypt(&identity.to_public(), plaintext)?,
+            Self::Classic(identity) => age::encrypt(&identity.to_public(), plaintext)?,
+        })
+    }
+}
+
+/// The identities in the age key file: the post-quantum line alone once migrated, the classic
+/// line alone before, and both while a migration is in flight.
+struct KeyFile {
+    post_quantum: Option<age::pq::Identity>,
+    classic: Option<age::x25519::Identity>,
+}
+
+impl KeyFile {
+    fn load(path: &Path) -> Result<Self> {
+        let contents = std::fs::read_to_string(path).map_err(|source| StackError::AgeKeyRead {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let malformed = |reason| StackError::AgeKeyParse {
+            path: path.to_path_buf(),
+            reason,
+        };
+        let mut keys = Self {
+            post_quantum: None,
+            classic: None,
+        };
+        for line in contents.lines().map(str::trim) {
+            if line.starts_with(POST_QUANTUM_IDENTITY_PREFIX) {
+                keys.post_quantum = Some(age::pq::Identity::from_str(line).map_err(malformed)?);
+            } else if !line.is_empty() {
+                keys.classic = Some(age::x25519::Identity::from_str(line).map_err(malformed)?);
+            }
+        }
+        if keys.post_quantum.is_none() && keys.classic.is_none() {
+            return Err(malformed("the file holds no age identity"));
+        }
+        Ok(keys)
+    }
+
+    fn write(
+        path: &Path,
+        post_quantum: &age::pq::Identity,
+        classic: Option<&age::x25519::Identity>,
+    ) -> Result<()> {
+        let mut contents =
+            zeroize::Zeroizing::new(post_quantum.to_string().expose_secret().to_owned());
+        if let Some(classic) = classic {
+            contents.push('\n');
+            contents.push_str(classic.to_string().expose_secret());
+        }
+        atomic_write_owner_only(path, contents.as_bytes())
+    }
+
+    /// Decrypts with the post-quantum identity, falling back to the classic one for a store
+    /// written before the move.
+    fn decrypt(self, ciphertext: &[u8]) -> Result<(StoreIdentity, Vec<u8>)> {
+        if let Some(identity) = self.post_quantum {
+            match (age::decrypt(&identity, ciphertext), &self.classic) {
+                (Err(age::DecryptError::NoMatchingKeys), Some(_)) => {}
+                (result, _) => return Ok((StoreIdentity::PostQuantum(identity), result?)),
+            }
+        }
+        let identity = self.classic.ok_or(age::DecryptError::NoMatchingKeys)?;
+        let plaintext = age::decrypt(&identity, ciphertext)?;
+        Ok((StoreIdentity::Classic(identity), plaintext))
+    }
+}
+
+fn generate_identity(path: &Path) -> Result<StoreIdentity> {
     if let Some(parent) = path.parent() {
         // Best-effort: tests that drive the store directly may not have created the parent dir.
         if !parent.exists() {
@@ -1022,36 +1097,88 @@ fn generate_identity(path: &Path) -> Result<age::x25519::Identity> {
             })?;
         }
     }
-    let identity = age::x25519::Identity::generate();
+    let identity = age::pq::Identity::generate();
     let encoded = identity.to_string();
     write_new_file_owner_only(path, encoded.expose_secret().as_bytes())?;
-    Ok(identity)
+    Ok(StoreIdentity::PostQuantum(identity))
 }
 
-fn load_identity(path: &Path) -> Result<age::x25519::Identity> {
-    let contents = std::fs::read_to_string(path).map_err(|source| StackError::AgeKeyRead {
+fn read_ciphertext(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path).map_err(|source| StackError::SecretStoreRead {
         path: path.to_path_buf(),
         source,
-    })?;
-    let trimmed = contents.trim();
-    age::x25519::Identity::from_str(trimmed).map_err(|reason| StackError::AgeKeyParse {
-        path: path.to_path_buf(),
-        reason,
     })
 }
 
-fn decrypt_store(identity: &age::x25519::Identity, path: &Path) -> Result<StorePlaintext> {
-    let ciphertext = std::fs::read(path).map_err(|source| StackError::SecretStoreRead {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    let plaintext_bytes = age::decrypt(identity, &ciphertext)?;
+fn decrypt_store(key_path: &Path, store_path: &Path) -> Result<(StoreIdentity, Vec<u8>)> {
+    let ciphertext = read_ciphertext(store_path)?;
+    KeyFile::load(key_path)?.decrypt(&ciphertext)
+}
+
+fn read_store(key_path: &Path, store_path: &Path) -> Result<(StoreIdentity, StorePlaintext)> {
+    // A migration finishing between the two file reads pairs the old store with the new key
+    // file, so one mismatch is read again.
+    let (identity, plaintext_bytes) = match decrypt_store(key_path, store_path) {
+        Err(StackError::SecretStoreDecrypt(age::DecryptError::NoMatchingKeys)) => {
+            decrypt_store(key_path, store_path)?
+        }
+        decrypted => decrypted?,
+    };
     let plaintext_str = std::str::from_utf8(&plaintext_bytes)
         .map_err(|source| StackError::SecretStorePlaintextNotUtf8 { source })?;
     let plaintext: StorePlaintext =
         toml::from_str(plaintext_str).map_err(StackError::SecretStorePlaintextParse)?;
     plaintext.validate()?;
-    Ok(plaintext)
+    Ok((identity, plaintext))
+}
+
+/// Reads the store, first moving one keyed by a classic identity onto a post-quantum one.
+fn read_store_migrating(
+    key_path: &Path,
+    store_path: &Path,
+) -> Result<(StoreIdentity, StorePlaintext)> {
+    if KeyFile::load(key_path)?.classic.is_some() {
+        migrate_to_post_quantum(key_path, store_path)?;
+    }
+    read_store(key_path, store_path)
+}
+
+/// Re-keys a classic store. The key file holds both identities until the re-encrypted store is
+/// verified, so a crash at any step leaves a store its key file can decrypt.
+fn migrate_to_post_quantum(key_path: &Path, store_path: &Path) -> Result<()> {
+    let lock_path = parent_dir(key_path)?.join(AGE_KEY_MIGRATION_LOCK_FILE_NAME);
+    let _lock = acquire_exclusive_lock_file(&lock_path)?;
+    // Another process may have finished the migration while this one waited.
+    let keys = KeyFile::load(key_path)?;
+    let Some(classic) = keys.classic else {
+        return Ok(());
+    };
+    let ciphertext = read_ciphertext(store_path)?;
+    let post_quantum = match keys.post_quantum {
+        Some(identity) => identity,
+        None => {
+            // A store the classic identity cannot read leaves the key file untouched.
+            age::decrypt(&classic, &ciphertext)?;
+            let identity = age::pq::Identity::generate();
+            KeyFile::write(key_path, &identity, Some(&classic))?;
+            identity
+        }
+    };
+    let in_flight = KeyFile {
+        post_quantum: Some(post_quantum.clone()),
+        classic: Some(classic),
+    };
+    if let (StoreIdentity::Classic(_), plaintext) = in_flight.decrypt(&ciphertext)? {
+        let rekeyed = age::encrypt(&post_quantum.to_public(), &plaintext)?;
+        atomic_write_owner_only(store_path, &rekeyed)?;
+    }
+    age::decrypt(&post_quantum, &read_ciphertext(store_path)?)?;
+    KeyFile::write(key_path, &post_quantum, None)?;
+    tracing::info!(
+        key_path = %key_path.display(),
+        "secret store migrated to a post-quantum age identity"
+    );
+    Ok(())
 }
 
 fn validate_provider_credential(provider_id: &str, credential: &ProviderCredential) -> Result<()> {
@@ -1100,14 +1227,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-fn encrypt_plaintext(
-    recipient: &age::x25519::Recipient,
-    plaintext: &StorePlaintext,
-) -> Result<Vec<u8>> {
+fn encrypt_plaintext(identity: &StoreIdentity, plaintext: &StorePlaintext) -> Result<Vec<u8>> {
     let toml_text =
         toml::to_string(plaintext).map_err(StackError::SecretStorePlaintextSerialize)?;
-    let ciphertext = age::encrypt(recipient, toml_text.as_bytes())?;
-    Ok(ciphertext)
+    identity.encrypt(toml_text.as_bytes())
 }
 
 /// Ensure both the config dir and the state dir exist with owner-only mode before any secret store operation.

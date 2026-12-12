@@ -271,7 +271,10 @@ fn spawn_https_archive_server(body: Vec<u8>) -> HttpsArchiveServer {
         TEST_KEY_PEM,
         "PRIVATE KEY",
     )));
-    let config = ServerConfig::builder()
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("tls protocol versions")
         .with_no_client_auth()
         .with_single_cert(vec![cert], key)
         .expect("tls config");

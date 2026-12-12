@@ -1,20 +1,68 @@
 use super::*;
 use tempfile::TempDir;
 
-/// A store written by age 0.11, the version live installs were created with.
-#[test]
-fn a_store_written_by_an_earlier_age_release_still_opens() {
+/// Lays the classic X25519 store written by age 0.11, the version live installs were created
+/// with, into `home`.
+fn classic_store(home: &Path) -> (PathBuf, PathBuf) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/age-0.11");
-    let home = fresh_home();
-    let key_path = home.path().join("age-key.txt");
-    let store_path = home.path().join("secrets.age");
+    ensure_dirs(home).expect("dirs");
+    let key_path = age_key_path(home);
+    let store_path = secret_store_path(home);
     std::fs::copy(fixtures.join("test-only-age-key.txt"), &key_path).expect("copy key");
     std::fs::copy(fixtures.join("test-only-secrets.age"), &store_path).expect("copy store");
+    for path in [&key_path, &store_path] {
+        set_owner_only_file(path).expect("mode");
+    }
+    (key_path, store_path)
+}
+
+fn fixture_secret(store: &SecretStore) -> &str {
+    store.get("FIXTURE_SECRET").expect("get")
+}
+
+#[test]
+fn a_classic_store_migrates_to_a_post_quantum_key_on_open() {
+    let home = fresh_home();
+    let (key_path, store_path) = classic_store(home.path());
 
     let store = SecretStore::open_at_paths(&key_path, &store_path).expect("open");
+    assert_eq!(fixture_secret(&store), "not-a-real-secret");
+
+    let keys = KeyFile::load(&key_path).expect("key file");
+    assert!(keys.post_quantum.is_some() && keys.classic.is_none());
+    let reopened = SecretStore::open_at_paths(&key_path, &store_path).expect("reopen");
+    assert_eq!(fixture_secret(&reopened), "not-a-real-secret");
+}
+
+#[test]
+fn a_migration_interrupted_after_the_key_file_rewrite_resumes() {
+    let home = fresh_home();
+    let (key_path, store_path) = classic_store(home.path());
+    let classic = KeyFile::load(&key_path).expect("key file").classic;
+    KeyFile::write(&key_path, &age::pq::Identity::generate(), classic.as_ref()).expect("write");
+
+    let store = SecretStore::open_at_paths(&key_path, &store_path).expect("open");
+    assert_eq!(fixture_secret(&store), "not-a-real-secret");
+    assert!(
+        KeyFile::load(&key_path)
+            .expect("key file")
+            .classic
+            .is_none()
+    );
+}
+
+#[test]
+fn a_read_only_open_reads_a_classic_store_without_migrating_it() {
+    let home = fresh_home();
+    let (key_path, store_path) = classic_store(home.path());
+    let before = (std::fs::read(&key_path), std::fs::read(&store_path));
+
+    let store = SecretStore::open_read_only(home.path()).expect("open");
+    assert_eq!(fixture_secret(&store), "not-a-real-secret");
+    let after = (std::fs::read(&key_path), std::fs::read(&store_path));
     assert_eq!(
-        store.get("FIXTURE_SECRET").expect("get"),
-        "not-a-real-secret"
+        (before.0.expect("key"), before.1.expect("store")),
+        (after.0.expect("key"), after.1.expect("store"))
     );
 }
 
