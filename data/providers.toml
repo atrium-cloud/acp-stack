@@ -118,13 +118,10 @@ env = { CLAUDE_CODE_SUBAGENT_MODEL = "deepseek-flash", CLAUDE_CODE_EFFORT_LEVEL 
 provider_type = "openai"
 
 [[providers]]
-id = ["google", "gemini"]
+id = ["google"]
 name = "Google AI Studio"
-agents = ["pi", "opencode", "hermes", "antigravity"]
+agents = ["pi", "opencode", "antigravity"]
 base_url = "https://generativelanguage.googleapis.com/v1beta"
-
-[providers.provider_ids]
-gemini = "hermes"
 
 [[providers]]
 id = ["mistral"]
@@ -1100,7 +1097,7 @@ base_url = "https://inference.poolside.ai/v1"
 
 [[providers]]
 id = ["privatemode-ai"]
-name = "Privatemode AI"
+name = "Privatemode"
 agents = ["opencode"]
 
 [[providers]]

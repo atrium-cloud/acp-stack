@@ -62,15 +62,17 @@ const KIMI_REPO: &str = "MoonshotAI/kimi-code";
 /// The agent-core-v2 files that read Kimi's `KIMI_MODEL_*` launch env (its ACP server runs on
 /// agent-core-v2).
 const KIMI_MODEL_ENV_PATHS: [&str; 2] = [
-    "packages/agent-core-v2/src/app/kosongConfig/configSection.ts",
-    "packages/agent-core-v2/src/app/kosongConfig/envOverlay.ts",
+    "packages/agent-core-v2/src/features/providerCatalog/config/configSection.ts",
+    "packages/agent-core-v2/src/features/providerCatalog/config/envOverlay.ts",
 ];
 const KIMI_PROVIDER_DEFINITION_PATH: &str =
-    "packages/agent-core-v2/src/provider-catalog/provider/provider-definition.ts";
+    "packages/agent-core-v2/src/features/providerCatalog/catalog/provider/provider-definition.ts";
 
 const KILO_REPO: &str = "Kilo-Org/kilocode";
 const KILO_MODELS_PATH: &str = "packages/opencode/src/provider/models.ts";
 const KILO_ENV_FIELD: &str = "env";
+const KILO_GATEWAY_PLUGIN_PATH: &str = "packages/core/src/plugin/provider/kilo.ts";
+const KILO_PROCESS_ENV_MEMBERS: [&str; 2] = ["process", "env"];
 
 const TYPESCRIPT_ID_FIELD: &str = "id";
 const CONST_KEYWORD: &str = "const";
@@ -159,7 +161,7 @@ pub(super) fn check_hermes_sources(
         if providers.contains_key(native_id) {
             continue;
         }
-        // A bundled plugin can sit under one of the row's other ids, such as `google` for `gemini`.
+        // A bundled plugin can sit under one of the row's other ids.
         let Some(plugin_dir) = std::iter::once(native_id)
             .chain(provider.ids().iter().map(String::as_str))
             .find(|id| plugin_dirs.contains(*id))
@@ -523,8 +525,9 @@ fn evaluate_kimi(literals: &BTreeSet<String>, registered: &BTreeSet<String>, rep
     }
 }
 
-/// Kilo's provider set is models.dev plus the gateway overlay in its `models.ts`, which replaces
-/// the models.dev `kilo` row; each shipped Kilo row must name a key env one of them declares.
+/// Kilo's provider set is models.dev plus the overlay in its `models.ts`, which replaces the
+/// models.dev `kilo` row; the gateway plugin reads that row's key env. Each shipped Kilo row must
+/// name a key env one of them declares.
 pub(super) fn check_kilo_sources(
     http: &Http,
     mapping: &ProviderKeyMapping,
@@ -532,7 +535,17 @@ pub(super) fn check_kilo_sources(
     verified: &mut BTreeSet<String>,
     report: &mut Report,
 ) -> Result<(), Box<dyn Error>> {
-    let overlay = kilo_overlay_env_vars(&http.github_raw_text(KILO_REPO, KILO_MODELS_PATH)?);
+    let mut overlay = kilo_overlay_env_vars(&http.github_raw_text(KILO_REPO, KILO_MODELS_PATH)?);
+    // An empty overlay stays empty so `evaluate_kilo` reports the models.ts format change.
+    if !overlay.is_empty() {
+        let plugin = http.github_raw_text(KILO_REPO, KILO_GATEWAY_PLUGIN_PATH)?;
+        match kilo_gateway_plugin_env_vars(&plugin) {
+            Some((id, env_vars)) => {
+                overlay.insert(id, env_vars);
+            }
+            None => report.fail("Kilo kilo.ts yielded no gateway plugin id; its format changed"),
+        }
+    }
     evaluate_kilo(mapping, &overlay, models_dev_env_vars, verified, report);
     Ok(())
 }
@@ -557,11 +570,11 @@ fn evaluate_kilo(
         };
         let (source, upstream) = match (overlay.get(native_id), models_dev_env_vars.get(native_id))
         {
-            (Some(env_vars), _) => ("models.ts overlay", env_vars),
+            (Some(env_vars), _) => ("source overlay", env_vars),
             (None, Some(env_vars)) => ("models.dev", env_vars),
             (None, None) => {
                 report.fail(format!(
-                    "Kilo has no provider `{native_id}` in its models.ts overlay or models.dev"
+                    "Kilo has no provider `{native_id}` in its source overlay or models.dev"
                 ));
                 continue;
             }
@@ -815,6 +828,32 @@ fn kilo_overlay_env_vars(source: &str) -> BTreeMap<String, Vec<String>> {
         TYPESCRIPT_ID_FIELD,
         KILO_ENV_FIELD,
     )
+}
+
+/// The gateway plugin's `id: "..."` with the `process.env.<NAME>` variables it reads.
+fn kilo_gateway_plugin_env_vars(source: &str) -> Option<(String, Vec<String>)> {
+    let tokens = tokens(source, Syntax::TypeScript);
+    let id = tokens.windows(3).find_map(|window| match window {
+        [Token::Word(key), Token::Punct(':'), Token::Str(id)] if key == TYPESCRIPT_ID_FIELD => {
+            Some(id.clone())
+        }
+        _ => None,
+    })?;
+    let [process, env] = KILO_PROCESS_ENV_MEMBERS;
+    let env_vars = tokens
+        .windows(5)
+        .filter_map(|window| match window {
+            [
+                Token::Word(first),
+                Token::Punct('.'),
+                Token::Word(second),
+                Token::Punct('.'),
+                Token::Word(name),
+            ] if first == process && second == env => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    Some((id, env_vars))
 }
 
 /// Reads each `<id_field><assign>"id"` profile with the `<env_field><assign>(...)` or `[...]` list
@@ -1795,6 +1834,34 @@ const get = Effect.fn("ModelsDev.get")(function* () {
         let mut report = Report::default();
         evaluate_kimi(&all_env_vars, &BTreeSet::new(), &mut report);
         failures_mentioning(&report, &["yielded no provider types"]);
+    }
+
+    #[test]
+    fn kilo_gateway_plugin_reads_its_id_and_process_env() {
+        let source = r#"
+const id = ProviderV2.ID.kilo // kilocode_change
+
+export const KiloPlugin = define({
+  id: "kilo",
+  effect: Effect.fn(function* (ctx) {
+    const options = provider.request.body
+    const token = options.kilocodeToken ?? options.apiKey ?? process.env.KILO_API_KEY
+    const org = process.env.KILO_ORG_ID ?? options.kilocodeOrganizationId
+  }),
+})
+"#;
+
+        assert_eq!(
+            kilo_gateway_plugin_env_vars(source),
+            Some((
+                "kilo".to_owned(),
+                strings_of(&["KILO_API_KEY", "KILO_ORG_ID"])
+            ))
+        );
+        assert_eq!(
+            kilo_gateway_plugin_env_vars("export const KiloPlugin = define({})"),
+            None
+        );
     }
 
     #[test]

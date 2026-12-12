@@ -60,12 +60,26 @@ fn run() -> Result<Report, Box<dyn Error>> {
     let provider_mapping = ProviderKeyMapping::from_toml_parts(ENV_VARS_TOML, PROVIDERS_TOML)?;
     report.ok("embedded data parsers accepted agents/providers/env-vars");
 
-    check_acp_registry(&http, &agents, &mut report)?;
-    check_npm_packages(&http, &agents, &mut report)?;
-    check_github_release_assets(&http, &agents, &mut report)?;
-    check_provider_sources(&http, &provider_mapping, &mut report)?;
+    attempt(&mut report, |report| {
+        check_acp_registry(&http, &agents, report)
+    });
+    check_npm_packages(&http, &agents, &mut report);
+    attempt(&mut report, |report| {
+        check_github_release_assets(&http, &agents, report)
+    });
+    attempt(&mut report, |report| {
+        check_provider_sources(&http, &provider_mapping, report)
+    });
 
     Ok(report)
+}
+
+/// Runs one check and reports its error as a failure, so an unreachable or moved upstream source
+/// costs that check alone and the rest of the run still reports.
+fn attempt(report: &mut Report, check: impl FnOnce(&mut Report) -> Result<(), Box<dyn Error>>) {
+    if let Err(err) = check(report) {
+        report.fail(err.to_string());
+    }
 }
 
 fn check_acp_registry(
@@ -123,29 +137,27 @@ fn check_acp_registry(
     Ok(())
 }
 
-fn check_npm_packages(
-    http: &Http,
-    catalog: &RegistryCatalog,
-    report: &mut Report,
-) -> Result<(), Box<dyn Error>> {
+fn check_npm_packages(http: &Http, catalog: &RegistryCatalog, report: &mut Report) {
     let packages = npm_packages(catalog);
     for package in &packages {
-        let encoded = package.replace('/', "%2F");
-        let url = format!("https://registry.npmjs.org/{encoded}/latest");
-        let response: NpmLatest = http.get_json(&url)?;
-        if response.version.trim().is_empty() {
-            report.fail(format!("npm package `{package}` latest version is empty"));
-        } else {
-            report.ok(format!(
-                "npm package `{package}` exists at {}",
-                response.version
-            ));
-        }
+        attempt(report, |report| {
+            let encoded = package.replace('/', "%2F");
+            let url = format!("https://registry.npmjs.org/{encoded}/latest");
+            let response: NpmLatest = http.get_json(&url)?;
+            if response.version.trim().is_empty() {
+                report.fail(format!("npm package `{package}` latest version is empty"));
+            } else {
+                report.ok(format!(
+                    "npm package `{package}` exists at {}",
+                    response.version
+                ));
+            }
+            Ok(())
+        });
     }
     if packages.is_empty() {
         report.info("no npm install packages declared");
     }
-    Ok(())
 }
 
 fn check_github_release_assets(
@@ -155,35 +167,38 @@ fn check_github_release_assets(
 ) -> Result<(), Box<dyn Error>> {
     let checks = github_install_checks(catalog)?;
     for check in &checks {
-        let release: GithubRelease = http.github_json(&format!(
-            "/repos/{}/releases/latest",
-            check.repo.trim_matches('/')
-        ))?;
-        let assets: Vec<_> = release
-            .assets
-            .iter()
-            .map(|asset| asset.name.as_str())
-            .collect();
-        for pattern in github_asset_patterns(&check.install.asset_pattern, check.install) {
-            let matches = assets
+        attempt(report, |report| {
+            let release: GithubRelease = http.github_json(&format!(
+                "/repos/{}/releases/latest",
+                check.repo.trim_matches('/')
+            ))?;
+            let assets: Vec<_> = release
+                .assets
                 .iter()
-                .filter(|asset| glob_match(&pattern, asset))
-                .count();
-            match matches {
-                0 => report.fail(format!(
-                    "{} latest release `{}` has no asset matching `{pattern}`",
-                    check.label, release.tag_name
-                )),
-                1 => report.ok(format!(
-                    "{} latest release `{}` has asset matching `{pattern}`",
-                    check.label, release.tag_name
-                )),
-                count => report.fail(format!(
-                    "{} latest release `{}` has {count} assets matching `{pattern}`",
-                    check.label, release.tag_name
-                )),
+                .map(|asset| asset.name.as_str())
+                .collect();
+            for pattern in github_asset_patterns(&check.install.asset_pattern, check.install) {
+                let matches = assets
+                    .iter()
+                    .filter(|asset| glob_match(&pattern, asset))
+                    .count();
+                match matches {
+                    0 => report.fail(format!(
+                        "{} latest release `{}` has no asset matching `{pattern}`",
+                        check.label, release.tag_name
+                    )),
+                    1 => report.ok(format!(
+                        "{} latest release `{}` has asset matching `{pattern}`",
+                        check.label, release.tag_name
+                    )),
+                    count => report.fail(format!(
+                        "{} latest release `{}` has {count} assets matching `{pattern}`",
+                        check.label, release.tag_name
+                    )),
+                }
             }
-        }
+            Ok(())
+        });
     }
     if checks.is_empty() {
         report.info("no GitHub release install specs declared");
@@ -199,26 +214,51 @@ fn check_provider_sources(
     let models_dev: Value = http.get_json(MODELS_DEV_API_URL)?;
     let models_dev_providers = models_dev_provider_names(&models_dev);
     let models_dev_env_vars = models_dev_provider_env_vars(&models_dev);
-    let pi_env_api_keys = http.github_raw_text(PI_REPO, PI_ENV_API_KEYS_PATH)?;
-    let amp_acp_readme = http.github_raw_text(AMP_ACP_REPO, AMP_ACP_README_PATH)?;
-    let opencode_doc = http.get_text(OPENCODE_PROVIDER_DOC_URL)?;
 
     let mut verified = BTreeSet::new();
-    check_pi_env_api_keys(mapping, &pi_env_api_keys, &mut verified, report);
-    agent_sources::check_hermes_sources(http, mapping, &mut verified, report)?;
-    agent_sources::check_goose_sources(http, mapping, &mut verified, report)?;
-    agent_sources::check_codex_sources(http, mapping, &mut verified, report)?;
-    agent_sources::check_kimi_sources(http, report)?;
-    agent_sources::check_kilo_sources(http, mapping, &models_dev_env_vars, &mut verified, report)?;
-    check_agent_env_doc(
-        "amp-code",
-        "amp-acp README",
-        "AMP_API_KEY",
-        &amp_acp_readme,
-        &mut verified,
-        report,
-    );
-    check_opencode_doc(&opencode_doc, &mut verified, report);
+    attempt(report, |report| {
+        let pi_env_api_keys = http.github_raw_text(PI_REPO, PI_ENV_API_KEYS_PATH)?;
+        check_pi_env_api_keys(mapping, &pi_env_api_keys, &mut verified, report);
+        Ok(())
+    });
+    attempt(report, |report| {
+        agent_sources::check_hermes_sources(http, mapping, &mut verified, report)
+    });
+    attempt(report, |report| {
+        agent_sources::check_goose_sources(http, mapping, &mut verified, report)
+    });
+    attempt(report, |report| {
+        agent_sources::check_codex_sources(http, mapping, &mut verified, report)
+    });
+    attempt(report, |report| {
+        agent_sources::check_kimi_sources(http, report)
+    });
+    attempt(report, |report| {
+        agent_sources::check_kilo_sources(
+            http,
+            mapping,
+            &models_dev_env_vars,
+            &mut verified,
+            report,
+        )
+    });
+    attempt(report, |report| {
+        let amp_acp_readme = http.github_raw_text(AMP_ACP_REPO, AMP_ACP_README_PATH)?;
+        check_agent_env_doc(
+            "amp-code",
+            "amp-acp README",
+            "AMP_API_KEY",
+            &amp_acp_readme,
+            &mut verified,
+            report,
+        );
+        Ok(())
+    });
+    attempt(report, |report| {
+        let opencode_doc = http.get_text(OPENCODE_PROVIDER_DOC_URL)?;
+        check_opencode_doc(&opencode_doc, &mut verified, report);
+        Ok(())
+    });
 
     let mut models_dev_tier = BTreeSet::new();
     for provider in models_dev_scoped_providers(mapping) {
