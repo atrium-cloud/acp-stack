@@ -63,7 +63,7 @@ A supervised-agent restart is sufficient for agent process settings:
 
 A daemon restart is required for daemon startup-cached settings:
 
-- Workspace root and uploads paths, default shell, and max file bytes.
+- Workspace root and uploads paths, default shell, max file bytes, and max upload bytes.
 - MCP declarations.
 - Mediated command policy/env/timeouts/sandbox.
 - HTTP/CORS/rate limits/body caps.

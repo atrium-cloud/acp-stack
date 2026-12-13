@@ -10,6 +10,9 @@ pub struct WorkspaceConfig {
     pub default_shell: String,
     pub runtime_user: String,
     pub max_file_bytes: u64,
+    /// Per-file cap for `POST /v1/files/upload`. Absent leaves the 1 GiB default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_upload_bytes: Option<u64>,
     /// Isolation backend that the agent harness and mediated shells run inside.
     /// Default `off` preserves single-process behavior; other modes wrap each
     /// spawn so the workload cannot read the daemon's secrets/state or reach its
@@ -20,6 +23,13 @@ pub struct WorkspaceConfig {
     pub code_sources: Vec<CodeSourceConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data_sources: Vec<DataSourceConfig>,
+}
+
+impl WorkspaceConfig {
+    pub fn effective_max_upload_bytes(&self) -> u64 {
+        self.max_upload_bytes
+            .unwrap_or(DEFAULT_WORKSPACE_MAX_UPLOAD_BYTES)
+    }
 }
 
 /// Source for code that init should seed under `<workspace.root>/usr/code/`.

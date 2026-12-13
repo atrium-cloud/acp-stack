@@ -936,7 +936,7 @@ pub enum StackError {
     WorkspaceUploadInvalid {
         reason: &'static str,
         #[source]
-        source: Option<axum::extract::multipart::MultipartError>,
+        source: axum::Error,
     },
 
     #[error("permission denied for workspace path `{requested}`: {source}")]
@@ -1076,12 +1076,6 @@ pub enum StackError {
 
     #[error("Origin `{origin}` is not in the configured allowlist")]
     OriginNotAllowed { origin: String },
-
-    #[error("request body exceeds the configured size limit")]
-    RequestTooLarge {
-        #[source]
-        source: axum::extract::multipart::MultipartError,
-    },
 
     // === config import shape ===
     #[error("config import exceeds {limit}-byte size limit ({actual} bytes)")]

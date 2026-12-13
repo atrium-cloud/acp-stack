@@ -75,6 +75,9 @@ pub(crate) fn validate_config(config: &Config) -> Result<()> {
     validate_absolute_path("workspace.uploads", &config.workspace.uploads)?;
     validate_absolute_path("workspace.default_shell", &config.workspace.default_shell)?;
     validate_nonzero("workspace.max_file_bytes", config.workspace.max_file_bytes)?;
+    if let Some(max_upload_bytes) = config.workspace.max_upload_bytes {
+        validate_nonzero("workspace.max_upload_bytes", max_upload_bytes)?;
+    }
     validate_no_parent_dir_segments("workspace.root", &config.workspace.root)?;
     validate_no_parent_dir_segments("workspace.uploads", &config.workspace.uploads)?;
     // Lexical pre-check only; `..` segments were rejected above, so `starts_with`

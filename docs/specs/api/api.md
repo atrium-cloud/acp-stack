@@ -192,4 +192,4 @@ The API enforces:
 - auth-failure blocking
 - bounded proxy-header trust
 
-Oversized JSON and multipart requests return `413 request.too_large`.
+Oversized request bodies return `413 request.too_large`. `POST /v1/files/upload` sits outside this cap and enforces `workspace.max_upload_bytes` instead.

@@ -524,17 +524,11 @@ async fn release_acceptance_fixture_first_test() {
             .any(|entry| entry["name"] == "acceptance.txt")
     );
     let upload = client
-        .post(format!("{base_url}/v1/files/upload"))
+        .post(format!(
+            "{base_url}/v1/files/upload?path=uploads/uploaded.txt"
+        ))
         .header("Authorization", &session_auth)
-        .multipart(
-            reqwest::multipart::Form::new()
-                .text("path", "uploaded.txt")
-                .part(
-                    "file",
-                    reqwest::multipart::Part::bytes("uploaded acceptance".as_bytes().to_vec())
-                        .file_name("uploaded.txt"),
-                ),
-        )
+        .body("uploaded acceptance")
         .send()
         .await
         .expect("upload");

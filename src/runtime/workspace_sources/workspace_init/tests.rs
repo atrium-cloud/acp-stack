@@ -76,6 +76,7 @@ fn workspace_with(root: &Path) -> WorkspaceConfig {
         runtime_user: "acp".to_owned(),
         sandbox: Default::default(),
         max_file_bytes: 8_388_608,
+        max_upload_bytes: None,
         code_sources: Vec::new(),
         data_sources: Vec::new(),
     }

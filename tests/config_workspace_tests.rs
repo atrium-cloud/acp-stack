@@ -251,6 +251,27 @@ fn rejects_zero_workspace_max_file_bytes() {
 }
 
 #[test]
+fn workspace_max_upload_bytes_defaults_and_rejects_zero() {
+    let config = load_config_from_str(VALID_CONFIG).expect("valid config should parse");
+    assert_eq!(
+        config.workspace.effective_max_upload_bytes(),
+        acp_stack::config::DEFAULT_WORKSPACE_MAX_UPLOAD_BYTES
+    );
+
+    let error = load_config_from_str(&VALID_CONFIG.replace(
+        "max_file_bytes = 8388608",
+        "max_file_bytes = 8388608\nmax_upload_bytes = 0",
+    ))
+    .expect_err("zero max_upload_bytes should fail");
+    assert!(
+        error
+            .to_string()
+            .contains("workspace.max_upload_bytes must be greater than zero"),
+        "got: {error}",
+    );
+}
+
+#[test]
 fn rejects_missing_workspace_max_file_bytes() {
     let error = load_config_from_str(&VALID_CONFIG.replace("max_file_bytes = 8388608\n", ""))
         .expect_err("missing max_file_bytes should fail");

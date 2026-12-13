@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStringExt as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rand::RngExt as _;
-use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, RawMode, Stat};
+use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, RawMode, RenameFlags, Stat};
 use rustix::io::Errno;
 
 // === CONSTANTS ===
@@ -358,6 +358,111 @@ pub fn write_file_new(
     options: &WriteOptions,
 ) -> Result<()> {
     write_new_from_reader(anchor, relative, &mut &content[..], options)
+}
+
+/// A temporary file in its destination directory, filled through the handle [`stage_file`]
+/// returns and then published under a free name or discarded.
+#[derive(Debug)]
+pub struct StagedFile {
+    directory: OwnedFd,
+    directory_display: PathBuf,
+    temp_name: CString,
+}
+
+/// Create a temporary file in the directory at `relative` (the anchor itself when empty), creating
+/// missing directories when `options.create_parents` is set. Returns the file open for writing.
+pub fn stage_file(
+    anchor: &Anchor,
+    relative: &Path,
+    options: &WriteOptions,
+) -> Result<(StagedFile, File)> {
+    let components = components_of(&anchor.path, relative)?;
+    let directory_display = joined(&anchor.path, &components);
+    let directory = open_directory_chain(
+        anchor,
+        &components,
+        options.create_parents.then_some(options.dir_mode),
+    )?;
+    let temp_name = temp_file_name(&directory_display)?;
+    let descriptor = open_at(
+        directory.as_fd(),
+        &temp_name,
+        CREATE_OPEN_FLAGS,
+        options.file_mode,
+    )
+    .map_err(|source| {
+        failure(
+            &child_path(&directory_display, &temp_name),
+            "openat",
+            source,
+        )
+    })?;
+    let staged = StagedFile {
+        directory,
+        directory_display,
+        temp_name,
+    };
+    Ok((staged, File::from(descriptor)))
+}
+
+impl StagedFile {
+    /// Rename the staged file to the first of `names` no entry holds, never replacing one, and
+    /// return that name. Any failure discards the staged file.
+    pub fn publish(self, names: impl IntoIterator<Item = OsString>) -> Result<OsString> {
+        match self.rename_to_free_name(names) {
+            Ok(name) => {
+                rustix::fs::fsync(&self.directory)
+                    .map_err(|source| failure(&self.directory_display, "fsync", source))?;
+                Ok(name)
+            }
+            Err(error) => {
+                self.discard();
+                Err(error)
+            }
+        }
+    }
+
+    fn rename_to_free_name(&self, names: impl IntoIterator<Item = OsString>) -> Result<OsString> {
+        let mut taken = None;
+        for name in names {
+            let display = self.directory_display.join(&name);
+            let bytes = name.as_bytes();
+            if bytes.is_empty()
+                || bytes == CURRENT_DIRECTORY.to_bytes()
+                || bytes == PARENT_DIRECTORY.to_bytes()
+                || bytes.contains(&b'/')
+            {
+                return Err(StackError::WorkloadFsInvalidPath {
+                    path: display,
+                    reason: "a published name must be a single file name",
+                });
+            }
+            let target = path_cstring(Path::new(&name))?;
+            match rustix::fs::renameat_with(
+                &self.directory,
+                &self.temp_name,
+                &self.directory,
+                &target,
+                RenameFlags::NOREPLACE,
+            ) {
+                Ok(()) => return Ok(name),
+                Err(Errno::EXIST) => taken = Some(display),
+                Err(error) => return Err(failure(&display, "renameat", error)),
+            }
+        }
+        Err(StackError::WorkloadFsAlreadyExists {
+            path: taken.unwrap_or_else(|| self.directory_display.clone()),
+        })
+    }
+
+    /// Remove the staged file.
+    pub fn discard(self) {
+        discard_entry(
+            self.directory.as_fd(),
+            &self.temp_name,
+            &child_path(&self.directory_display, &self.temp_name),
+        );
+    }
 }
 
 /// Remove a regular file; directories and special files are refused. A symlink is unlinked as a
@@ -1383,6 +1488,27 @@ mod tests {
             std::fs::read(tempdir.path().join("backup")).expect("read"),
             b"one"
         );
+    }
+
+    #[test]
+    fn staged_file_refuses_names_that_are_not_file_names() {
+        let (tempdir, anchor) = fixture();
+        for name in ["", ".", ".."] {
+            let (staged, _file) =
+                stage_file(&anchor, Path::new(""), &owner_only(false)).expect("stage");
+            assert!(
+                matches!(
+                    staged.publish([OsString::from(name)]),
+                    Err(StackError::WorkloadFsInvalidPath { .. })
+                ),
+                "{name:?}"
+            );
+            assert_eq!(
+                std::fs::read_dir(tempdir.path()).expect("read_dir").count(),
+                0,
+                "{name:?}"
+            );
+        }
     }
 
     #[test]

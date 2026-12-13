@@ -4577,31 +4577,6 @@
           "modified"
         ]
       },
-      "FileUploadResponse": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string"
-          },
-          "filename": {
-            "type": "string"
-          },
-          "size": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
-          },
-          "modified": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path",
-          "filename",
-          "size",
-          "modified"
-        ]
-      },
       "FilesContentResponse": {
         "type": "object",
         "properties": {
@@ -7918,13 +7893,19 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0
+          },
+          "max_upload_bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
           }
         },
         "required": [
           "root",
           "uploads_path",
           "default_shell",
-          "max_file_bytes"
+          "max_file_bytes",
+          "max_upload_bytes"
         ]
       },
       "WsConnectionsResponse": {
@@ -8762,6 +8743,15 @@
             "type": "integer",
             "format": "uint64",
             "minimum": 0
+          },
+          "max_upload_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Per-file cap for `POST /v1/files/upload`. Absent leaves the 1 GiB default."
           },
           "sandbox": {
             "$ref": "#/$defs/config/SandboxConfig",

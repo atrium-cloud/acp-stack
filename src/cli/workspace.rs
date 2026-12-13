@@ -173,6 +173,7 @@ fn run_workspace_status(output: OutputFormat) -> Result<()> {
             "default_shell": config.workspace.default_shell,
             "runtime_user": config.workspace.runtime_user,
             "max_file_bytes": config.workspace.max_file_bytes,
+            "max_upload_bytes": config.workspace.effective_max_upload_bytes(),
             "sandbox": sandbox_config_json(&config),
             "code_source_count": config.workspace.code_sources.len(),
             "data_source_count": config.workspace.data_sources.len(),
@@ -186,6 +187,10 @@ fn run_workspace_status(output: OutputFormat) -> Result<()> {
     println!("default_shell: {}", config.workspace.default_shell);
     println!("runtime_user: {}", config.workspace.runtime_user);
     println!("max_file_bytes: {}", config.workspace.max_file_bytes);
+    println!(
+        "max_upload_bytes: {}",
+        config.workspace.effective_max_upload_bytes()
+    );
     println!("sandbox: {}", config.workspace.sandbox.mode.as_str());
     println!("code_sources: {}", config.workspace.code_sources.len());
     println!("data_sources: {}", config.workspace.data_sources.len());

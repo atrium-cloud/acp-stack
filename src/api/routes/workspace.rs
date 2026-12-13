@@ -3,14 +3,13 @@ use std::path::{Path, PathBuf};
 
 use axum::Extension;
 use axum::Json;
-use axum::body::Body;
-use axum::extract::multipart::MultipartError;
-use axum::extract::{Multipart, Query, State};
+use axum::body::{Body, HttpBody as _};
+use axum::extract::{Query, State};
 use axum::response::Response;
-use futures::Stream;
-use http::StatusCode;
+use futures::{Stream, StreamExt as _};
+use http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio_util::sync::CancellationToken;
 
 use super::super::core::AppState;
@@ -18,8 +17,10 @@ use crate::auth::KeyKind;
 use crate::envelope::ApiSuccess;
 use crate::error::StackError;
 use crate::runtime::sandbox::{self, SandboxProfile};
-use crate::workload_fs::{Anchor, DEFAULT_JOB_TIMEOUT};
-use crate::workspace::{self, FileMetadata, FileOpen, FileRead, PathIntent, WorkspaceListing};
+use crate::workload_fs::{Anchor, DEFAULT_JOB_TIMEOUT, Executor, WriteOptions};
+use crate::workspace::{
+    self, FileMetadata, FileOpen, FileRead, PathIntent, StagedUpload, WorkspaceListing,
+};
 
 // === CONSTANTS ===
 
@@ -34,6 +35,7 @@ pub(crate) struct WorkspaceMetadataResponse {
     uploads_path: String,
     default_shell: String,
     max_file_bytes: u64,
+    max_upload_bytes: u64,
 }
 
 pub(crate) async fn workspace_metadata_handler(
@@ -46,6 +48,7 @@ pub(crate) async fn workspace_metadata_handler(
         uploads_path,
         default_shell: workspace.default_shell.clone(),
         max_file_bytes: workspace.max_file_bytes,
+        max_upload_bytes: workspace.effective_max_upload_bytes(),
     }))
 }
 
@@ -261,105 +264,176 @@ pub(crate) async fn files_content_put_handler(
     }))
 }
 
+/// Stream the raw body into a temporary file beside `path` and publish it under `path`'s name or
+/// the first free numbered one. Only the staging and the publish run as workspace jobs, so the body
+/// streams with no job deadline. A request declaring more than the cap is refused before staging.
 pub(crate) async fn files_upload_handler(
     State(state): State<AppState>,
     Extension(kind): Extension<KeyKind>,
-    mut multipart: Multipart,
-) -> std::result::Result<ApiSuccess<FileUploadResponse>, StackError> {
-    let mut path: Option<String> = None;
-    let mut filename: Option<String> = None;
-    let mut content: Option<Vec<u8>> = None;
-
-    while let Some(field) = multipart
-        .next_field()
-        .await
-        .map_err(|source| multipart_error("multipart body is malformed", source))?
-    {
-        match field.name() {
-            Some("path") => {
-                path = Some(field.text().await.map_err(|source| {
-                    multipart_error("multipart `path` field could not be read as text", source)
-                })?);
-            }
-            Some("file") => {
-                filename = field.file_name().map(|s| s.to_owned());
-                // Stream chunks rather than buffering the whole part:
-                // `api.max_request_bytes` may exceed
-                // `workspace.max_file_bytes`, and accumulation must stop the
-                // moment the per-file limit is crossed.
-                let max_bytes = state.config.workspace.max_file_bytes;
-                let mut buffer: Vec<u8> = Vec::new();
-                let mut field = field;
-                loop {
-                    match field.chunk().await {
-                        Ok(Some(chunk)) => {
-                            if (buffer.len() as u64).saturating_add(chunk.len() as u64) > max_bytes
-                            {
-                                return Err(StackError::WorkspaceTooLarge { limit: max_bytes });
-                            }
-                            buffer.extend_from_slice(&chunk);
-                        }
-                        Ok(None) => break,
-                        Err(source) => {
-                            return Err(multipart_error(
-                                "multipart `file` field could not be read",
-                                source,
-                            ));
-                        }
-                    }
-                }
-                content = Some(buffer);
-            }
-            _ => {}
-        }
-    }
-
-    let path = path.ok_or(StackError::WorkspaceUploadInvalid {
-        reason: "multipart upload is missing the required `path` field",
-        source: None,
-    })?;
-    let content = content.ok_or(StackError::WorkspaceUploadInvalid {
-        reason: "multipart upload is missing the required `file` field",
-        source: None,
-    })?;
-    let filename = filename.unwrap_or_default();
-
-    let max_bytes = state.config.workspace.max_file_bytes;
-    if content.len() as u64 > max_bytes {
+    headers: HeaderMap,
+    Query(params): Query<FilesPathParams>,
+    body: Body,
+) -> std::result::Result<ApiSuccess<FileMutationResponse>, StackError> {
+    let max_bytes = state.config.workspace.effective_max_upload_bytes();
+    let relative = workspace::upload_relative_path(&params.path)?;
+    if declared_body_length(&headers, &body) > max_bytes {
         return Err(StackError::WorkspaceTooLarge { limit: max_bytes });
     }
-
-    // Walk from `workspace.root`, never `workspace.uploads`, even though the
-    // request path is uploads-relative: anchoring at `uploads` would trust
-    // whatever `uploads` itself resolves to, symlink included.
-    if Path::new(&path).is_absolute() {
-        return Err(StackError::WorkspacePathInvalid {
-            reason: "upload `path` must be relative to workspace.uploads".to_owned(),
-            requested: path,
-        });
-    }
-    let workspace_relative_path = join_workspace_relative(
-        &state.config.workspace.root,
-        &state.config.workspace.uploads,
-        &path,
-    );
-    let metadata = write_workspace_file(&state, &workspace_relative_path, content).await?;
-
-    publish_workspace_mutation(
-        &state,
-        kind,
-        "workspace.upload",
-        &workspace_relative_path,
-        Some(metadata.size),
+    let profile = SandboxProfile::resolve(&state.config.workspace.sandbox)?;
+    let options = WriteOptions {
+        create_parents: true,
+        ..workspace::workload_write_options(&profile)
+    };
+    let (staged, file) = run_below(
+        &profile,
+        PathBuf::from(&state.config.workspace.root),
+        relative,
+        &params.path,
+        move |anchor, relative, requested| {
+            workspace::stage_upload(anchor, relative, requested, &options)
+        },
     )
     .await?;
+    let upload = UploadInProgress {
+        staged: Some(staged),
+        executor: profile.executor(),
+    };
+    let received = receive_upload_body(body, file, max_bytes, &state.shutdown, &params.path).await;
+    let metadata = match received {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            upload.discard().await;
+            return Err(error);
+        }
+    };
+    let path = upload.publish().await?.to_string_lossy().into_owned();
 
-    Ok(ApiSuccess::new(FileUploadResponse {
-        path: workspace_relative_path,
-        filename,
+    publish_workspace_mutation(&state, kind, "workspace.upload", &path, Some(metadata.size))
+        .await?;
+
+    Ok(ApiSuccess::new(FileMutationResponse {
+        path,
         size: metadata.size,
         modified: metadata.modified.to_rfc3339(),
     }))
+}
+
+/// The larger of the request's `Content-Length` and the least its body reports holding; zero for a
+/// body of unknown length.
+fn declared_body_length(headers: &HeaderMap, body: &Body) -> u64 {
+    let content_length = headers
+        .get(http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    content_length.max(body.size_hint().lower())
+}
+
+/// Write `body` into `file` as it arrives, refusing it once it passes `max_bytes`, and report what
+/// was written. Ends with an error when shutdown starts, so a stalled client cannot hold it open.
+async fn receive_upload_body(
+    body: Body,
+    file: std::fs::File,
+    max_bytes: u64,
+    shutdown: &CancellationToken,
+    requested: &str,
+) -> std::result::Result<FileMetadata, StackError> {
+    let io_failed = |source| StackError::WorkspaceIo {
+        requested: requested.to_owned(),
+        source,
+    };
+    let mut file = tokio::fs::File::from_std(file);
+    let mut chunks = body.into_data_stream();
+    let mut size: u64 = 0;
+    loop {
+        let next = tokio::select! {
+            biased;
+            () = shutdown.cancelled() => {
+                return Err(io_failed(std::io::Error::other("server is shutting down")));
+            }
+            next = chunks.next() => next,
+        };
+        let Some(chunk) = next else { break };
+        let chunk = chunk.map_err(|source| StackError::WorkspaceUploadInvalid {
+            reason: "request body could not be read",
+            source,
+        })?;
+        size = size.saturating_add(chunk.len() as u64);
+        if size > max_bytes {
+            return Err(StackError::WorkspaceTooLarge { limit: max_bytes });
+        }
+        file.write_all(&chunk).await.map_err(io_failed)?;
+    }
+    file.sync_all().await.map_err(io_failed)?;
+    let modified = file
+        .metadata()
+        .await
+        .and_then(|metadata| metadata.modified())
+        .map_err(io_failed)?;
+    Ok(FileMetadata {
+        size,
+        modified: modified.into(),
+    })
+}
+
+/// A staged upload not yet published or discarded. Dropped before either, as when the client
+/// disconnects mid-body, it discards the staged file in the background.
+struct UploadInProgress {
+    /// Held until [`UploadInProgress::publish`] or [`UploadInProgress::discard`] takes it.
+    staged: Option<StagedUpload>,
+    executor: Executor,
+}
+
+impl UploadInProgress {
+    async fn publish(mut self) -> std::result::Result<PathBuf, StackError> {
+        let Some(staged) = self.staged.take() else {
+            return Err(StackError::WorkloadFsExecutorFailed {
+                reason: "the upload had no staged file left to publish".to_owned(),
+            });
+        };
+        self.executor
+            .run_async(DEFAULT_JOB_TIMEOUT, move || staged.publish())
+            .await
+    }
+
+    async fn discard(mut self) {
+        if let Some(staged) = self.staged.take() {
+            discard_staged_upload(self.executor.clone(), staged).await;
+        }
+    }
+}
+
+impl Drop for UploadInProgress {
+    fn drop(&mut self) {
+        let Some(staged) = self.staged.take() else {
+            return;
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                drop(runtime.spawn(discard_staged_upload(self.executor.clone(), staged)))
+            }
+            Err(error) => tracing::warn!(
+                %error,
+                "workspace upload ended outside the runtime; its staged file is left in place"
+            ),
+        }
+    }
+}
+
+/// Discard runs as a workspace job because the unlink is permission-checked as the workload.
+async fn discard_staged_upload(executor: Executor, staged: StagedUpload) {
+    let discarded = executor
+        .run_async(DEFAULT_JOB_TIMEOUT, move || {
+            staged.discard();
+            Ok(())
+        })
+        .await;
+    if let Err(error) = discarded {
+        tracing::warn!(
+            error = %crate::error::report(&error),
+            "failed to discard a workspace upload's staged file"
+        );
+    }
 }
 
 pub(crate) async fn files_delete_handler(
@@ -385,19 +459,6 @@ pub(crate) async fn files_delete_handler(
     }))
 }
 
-/// A multipart read the request body limit cut short is the caller's oversized body, not a
-/// malformed one.
-fn multipart_error(reason: &'static str, source: MultipartError) -> StackError {
-    if source.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        StackError::RequestTooLarge { source }
-    } else {
-        StackError::WorkspaceUploadInvalid {
-            reason,
-            source: Some(source),
-        }
-    }
-}
-
 fn decode_request_content(
     encoding: &str,
     content: &str,
@@ -415,22 +476,6 @@ fn decode_request_content(
         _ => Err(StackError::WorkspaceEncodingInvalid {
             reason: "encoding must be `utf8` or `base64`",
         }),
-    }
-}
-
-/// Compose the workspace-relative path for an upload destination. The upload
-/// request's `path` is interpreted relative to `workspace.uploads`; this helper
-/// joins `uploads`'s workspace-relative form with the request path so callers
-/// can read the file back via the read routes.
-fn join_workspace_relative(workspace_root: &str, uploads_root: &str, request_path: &str) -> String {
-    let uploads_rel = workspace_relative_string(workspace_root, uploads_root);
-    let trimmed = request_path.trim_start_matches('/');
-    if uploads_rel.is_empty() {
-        trimmed.to_owned()
-    } else if trimmed.is_empty() {
-        uploads_rel
-    } else {
-        format!("{uploads_rel}/{trimmed}")
     }
 }
 
@@ -477,14 +522,6 @@ async fn publish_workspace_mutation(
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct FileMutationResponse {
     path: String,
-    size: u64,
-    modified: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-pub(crate) struct FileUploadResponse {
-    path: String,
-    filename: String,
     size: u64,
     modified: String,
 }
@@ -674,7 +711,6 @@ async fn write_workspace_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures::StreamExt as _;
     use std::io::Write as _;
     use std::pin::pin;
 

@@ -726,7 +726,6 @@ pub fn build_router(state: AppState) -> Router {
             "/v1/files/content",
             get(files_content_get_handler).put(files_content_put_handler),
         )
-        .route("/v1/files/upload", post(files_upload_handler))
         .route("/v1/files/download", get(files_download_handler))
         .route(
             "/v1/commands",
@@ -759,6 +758,9 @@ pub fn build_router(state: AppState) -> Router {
         // Axum's per-extractor default (2 MiB) would silently cap handlers below the
         // configured limit; disabled so `RequestBodyLimitLayer` is the sole gatekeeper.
         .layer(DefaultBodyLimit::disable())
+        // Added after the body limit layers, which wrap only earlier routes: an upload streams
+        // up to `workspace.max_upload_bytes` and enforces that cap itself.
+        .route("/v1/files/upload", post(files_upload_handler))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,

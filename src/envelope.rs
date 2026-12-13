@@ -113,10 +113,8 @@ impl ApiError {
 /// framework-generated 5xx produce the same envelope.
 pub(crate) const INTERNAL_ERROR_CODE: &str = "server.internal_error";
 pub(crate) const INTERNAL_ERROR_MESSAGE: &str = "internal server error";
-/// Shared with `StackError::RequestTooLarge` so a multipart body cut by the limit reads the same
-/// as a JSON body the limit layer rejected.
-pub(crate) const REQUEST_TOO_LARGE_CODE: &str = "request.too_large";
-pub(crate) const REQUEST_TOO_LARGE_MESSAGE: &str = "request body exceeds configured size limit";
+const REQUEST_TOO_LARGE_CODE: &str = "request.too_large";
+const REQUEST_TOO_LARGE_MESSAGE: &str = "request body exceeds configured size limit";
 
 fn error_code_for_status(status: StatusCode) -> &'static str {
     match status {
@@ -340,8 +338,8 @@ mod tests {
     #[test]
     fn workspace_upload_invalid_maps_to_400() {
         let err = StackError::WorkspaceUploadInvalid {
-            reason: "missing path field",
-            source: None,
+            reason: "request body could not be read",
+            source: axum::Error::new(std::io::Error::other("connection reset")),
         };
         assert_eq!(err.error_code(), "workspace.upload_invalid");
         assert_eq!(err.http_status(), StatusCode::BAD_REQUEST);

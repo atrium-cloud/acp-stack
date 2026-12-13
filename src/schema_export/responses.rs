@@ -40,7 +40,6 @@ pub(super) enum AcpsResponseTypes {
     DisconnectResponse(crate::api::routes::ws::DisconnectResponse),
     FileDeleteResponse(crate::api::routes::workspace::FileDeleteResponse),
     FileMutationResponse(crate::api::routes::workspace::FileMutationResponse),
-    FileUploadResponse(crate::api::routes::workspace::FileUploadResponse),
     FilesContentResponse(crate::api::routes::workspace::FilesContentResponse),
     FilesListResponse(crate::api::routes::workspace::FilesListResponse),
     HealthLiveResponse(crate::api::routes::status::HealthLiveResponse),

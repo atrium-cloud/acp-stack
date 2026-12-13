@@ -1055,13 +1055,13 @@ The `agent.inference_*` codes carry a sanitized public message of the form `"inf
 
 ## Workspace Files
 
-Workspace routes are session-tier. Paths are workspace-relative, and `GET /v1/files/download` also takes an absolute path as described below. The runtime rejects other absolute paths, NUL bytes, `..` traversal, symlink escapes, and reads, writes, and uploads above `workspace.max_file_bytes`. Symlinks that resolve inside the root are followed: a write through one replaces the file it leads to and keeps the link.
+Workspace routes are session-tier. Paths are workspace-relative, and `GET /v1/files/download` also takes an absolute path as described below. The runtime rejects other absolute paths, NUL bytes, `..` traversal, symlink escapes, reads and writes above `workspace.max_file_bytes`, and uploads above `workspace.max_upload_bytes`. Symlinks that resolve inside the root are followed: a write through one replaces the file it leads to and keeps the link.
 
 ### `GET /v1/workspace`
 
 - Tier: `session`
 - Request: none.
-- Response: workspace metadata.
+- Response: `{ "root", "uploads_path", "default_shell", "max_file_bytes", "max_upload_bytes" }`. `uploads_path` is `workspace.uploads` relative to the root, and `max_upload_bytes` is the effective per-file upload cap.
 
 ### `GET /v1/files?path=...`
 
@@ -1082,13 +1082,25 @@ Workspace routes are session-tier. Paths are workspace-relative, and `GET /v1/fi
 - Response: standard envelope.
 - Notes: writes a file atomically.
 
-### `POST /v1/files/upload`
+### `POST /v1/files/upload?path=...`
 
 - Tier: `session`
-- Request: multipart with required `path` and `file` fields.
-- Response: standard envelope.
-- Errors: a malformed multipart body returns `400 workspace.upload_invalid`. A body cut off by the request size limit (`api.max_request_bytes` or `security.http.max_request_bytes`, whichever is lower) returns `413 request.too_large`.
-- Notes: uploads one file below `workspace.uploads`.
+- Request: `path` query parameter, the workspace-relative path of the file to create. The raw request body is the file's content.
+- Response: `{ "path", "size", "modified" }`, where `path` is the workspace-relative path the file landed at.
+- Errors:
+    - A body past `workspace.max_upload_bytes` returns `413 workspace.too_large`. A request whose declared `Content-Length` passes the cap is refused before any folder or file is created.
+    - A body that ends in a transport error returns `400 workspace.upload_invalid`.
+    - An upload still streaming when the server begins shutdown returns `500 workspace.io_failed`.
+    - A path that escapes the workspace returns `400 workspace.path_invalid` or `400 workspace.symlink_escape`.
+    - A path ending in `/` returns `400 workspace.path_invalid`.
+    - A file name over 248 bytes returns `400 workspace.path_invalid`, so its last numbered form still fits the filesystem's 255-byte name limit.
+    - A name whose numbered forms through `(1000)` are all taken returns `409 workload_fs.already_exists`.
+- Notes:
+    - The body streams into a temporary file in the target folder, which is renamed into place once the body is complete. A refused, failed, or dropped request removes the temporary file.
+    - Missing folders on the path are created.
+    - When an entry already holds the name, the file takes the next free numbered name: `data.csv` lands as `data (2).csv`, then `data (3).csv`, and `notes` as `notes (2)`. An upload never replaces or writes through an existing entry, symlinks included.
+    - The route sits outside the HTTP request size cap (`api.max_request_bytes` and `security.http.max_request_bytes`); `workspace.max_upload_bytes` is its only size limit.
+    - A successful upload publishes a `workspace.upload` event with the final `path` and `size`.
 
 ### `GET /v1/files/download?path=...`
 
@@ -1106,7 +1118,7 @@ Workspace routes are session-tier. Paths are workspace-relative, and `GET /v1/fi
 
 #### Size Cap
 
-`workspace.max_file_bytes` caps reads, writes, and uploads. Oversized files return `413 workspace.too_large`.
+`workspace.max_file_bytes` caps reads and writes, and `workspace.max_upload_bytes` caps uploads. Oversized files return `413 workspace.too_large`.
 
 #### Permission Errors
 

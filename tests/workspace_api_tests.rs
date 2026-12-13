@@ -103,6 +103,7 @@ async fn workspace_metadata_returns_configured_roots() {
     assert_eq!(body["data"]["uploads_path"], "uploads");
     assert_eq!(body["data"]["default_shell"], "/bin/bash");
     assert_eq!(body["data"]["max_file_bytes"], 8_388_608);
+    assert_eq!(body["data"]["max_upload_bytes"], 1_073_741_824);
 }
 
 #[tokio::test]
@@ -586,158 +587,248 @@ async fn write_to_missing_parent_returns_clear_not_found() {
     );
 }
 
-#[tokio::test]
-async fn uploads_multipart_lands_at_resolved_path() {
-    let harness = Harness::spawn().await;
-    let bytes = vec![1u8, 2, 3, 4];
-    let form = reqwest::multipart::Form::new()
-        .text("path", "demo.bin")
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(bytes.clone()).file_name("demo.bin"),
-        );
-
-    let response = auth(session_client().post(format!("{}/v1/files/upload", harness.base_url)))
-        .multipart(form)
+async fn upload(harness: &Harness, path: &str, content: &[u8]) -> reqwest::Response {
+    let url = reqwest::Url::parse_with_params(
+        &format!("{}/v1/files/upload", harness.base_url),
+        &[("path", path)],
+    )
+    .expect("upload url");
+    auth(session_client().post(url))
+        .body(content.to_vec())
         .send()
         .await
-        .expect("send");
+        .expect("send")
+}
+
+async fn uploaded_path(response: reqwest::Response) -> String {
     assert_eq!(response.status(), StatusCode::OK);
-    let envelope: Value = response.json().await.expect("json");
-    assert_eq!(envelope["data"]["path"], "uploads/demo.bin");
-    assert_eq!(envelope["data"]["filename"], "demo.bin");
-    assert_eq!(envelope["data"]["size"], 4);
-    let on_disk = std::fs::read(harness.uploads_root.join("demo.bin")).expect("read");
-    assert_eq!(on_disk, bytes);
+    let body: Value = response.json().await.expect("json");
+    body["data"]["path"].as_str().expect("path").to_owned()
+}
+
+fn entry_names(directory: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(directory)
+        .expect("read_dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+async fn wait_until(condition: impl Fn() -> bool) {
+    const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(20);
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+    tokio::time::timeout(DEADLINE, async {
+        while !condition() {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("condition met before the deadline");
 }
 
 #[tokio::test]
-async fn upload_outside_uploads_root_is_rejected() {
+async fn upload_creates_missing_folders() {
     let harness = Harness::spawn().await;
-    let form = reqwest::multipart::Form::new()
-        .text("path", "../outside.bin")
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(vec![0u8]).file_name("outside.bin"),
-        );
+    let content = b"a,b\n1,2\n";
 
-    let response = auth(session_client().post(format!("{}/v1/files/upload", harness.base_url)))
-        .multipart(form)
-        .send()
-        .await
-        .expect("send");
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let response = upload(&harness, "reports/2026/data.csv", content).await;
+    assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.expect("json");
-    let code = body["error"]["code"].as_str().expect("code");
-    assert!(
-        code == "workspace.path_invalid" || code == "workspace.symlink_escape",
-        "got {code}"
+    assert_eq!(body["data"]["path"], "reports/2026/data.csv");
+    assert_eq!(body["data"]["size"], content.len());
+    assert!(body["data"]["modified"].is_string());
+    assert_eq!(
+        std::fs::read(harness.workspace_root.join("reports/2026/data.csv")).expect("read"),
+        content
     );
 }
 
 #[tokio::test]
-async fn upload_with_missing_path_field_returns_400() {
+async fn upload_takes_the_next_free_numbered_name() {
     let harness = Harness::spawn().await;
-    let form = reqwest::multipart::Form::new().part(
-        "file",
-        reqwest::multipart::Part::bytes(vec![0u8]).file_name("noop"),
-    );
+    std::fs::write(harness.workspace_root.join("data.csv"), b"first").expect("first");
 
-    let response = auth(session_client().post(format!("{}/v1/files/upload", harness.base_url)))
-        .multipart(form)
-        .send()
-        .await
-        .expect("send");
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body: Value = response.json().await.expect("json");
-    assert_eq!(body["error"]["code"], "workspace.upload_invalid");
-}
-
-#[tokio::test]
-async fn upload_above_limit_returns_too_large() {
-    let harness = Harness::spawn().await;
-    let form = reqwest::multipart::Form::new()
-        .text("path", "big.bin")
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(vec![0u8; 8 * 1024 * 1024 + 1]).file_name("big.bin"),
+    for expected in ["data (2).csv", "data (3).csv"] {
+        assert_eq!(
+            uploaded_path(upload(&harness, "data.csv", b"again").await).await,
+            expected
         );
-
-    let response = auth(session_client().post(format!("{}/v1/files/upload", harness.base_url)))
-        .multipart(form)
-        .send()
-        .await
-        .expect("send");
-    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-    let body: Value = response.json().await.expect("json");
-    assert_eq!(body["error"]["code"], "workspace.too_large");
+    }
+    for expected in ["notes", "notes (2)"] {
+        assert_eq!(
+            uploaded_path(upload(&harness, "notes", b"text").await).await,
+            expected
+        );
+    }
+    assert_eq!(
+        std::fs::read(harness.workspace_root.join("data.csv")).expect("first"),
+        b"first"
+    );
+    assert_eq!(
+        std::fs::read(harness.workspace_root.join("data (3).csv")).expect("third"),
+        b"again"
+    );
 }
 
-// A chunked body carries no Content-Length, so the size limit cuts it mid-read inside the
-// multipart parser rather than at the limit layer.
 #[tokio::test]
-async fn chunked_upload_past_the_request_limit_returns_request_too_large() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+async fn upload_refuses_paths_outside_the_workspace() {
+    let harness = Harness::spawn().await;
+    for path in ["../outside.bin", "/tmp/outside.bin"] {
+        let response = upload(&harness, path, b"x").await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        let body: Value = response.json().await.expect("json");
+        assert_eq!(body["error"]["code"], "workspace.path_invalid", "{path}");
+    }
+}
 
+#[tokio::test]
+async fn upload_refuses_a_path_ending_in_a_slash() {
+    let harness = Harness::spawn().await;
+    for path in ["uploads/", "reports/"] {
+        let response = upload(&harness, path, b"x").await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        let body: Value = response.json().await.expect("json");
+        assert_eq!(body["error"]["code"], "workspace.path_invalid", "{path}");
+    }
+    assert_eq!(entry_names(&harness.workspace_root), ["uploads"]);
+}
+
+#[tokio::test]
+async fn upload_is_exempt_from_the_request_limit() {
     const REQUEST_LIMIT_BYTES: u64 = 1024;
+    // Past axum's 2 MiB per-extractor default as well as the configured limit.
+    const UPLOAD_BYTES: usize = 3 * 1024 * 1024;
     let harness = Harness::spawn_with(|config| {
         config.api.max_request_bytes = REQUEST_LIMIT_BYTES;
         config.security.http.max_request_bytes = REQUEST_LIMIT_BYTES;
     })
     .await;
-    let boundary = "acpsboundary";
-    let body = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"path\"\r\n\r\nbig.bin\r\n\
-         --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.bin\"\r\n\r\n{}\r\n\
-         --{boundary}--\r\n",
-        "x".repeat(4 * REQUEST_LIMIT_BYTES as usize)
+    let content: Vec<u8> = (0..UPLOAD_BYTES).map(|index| (index % 251) as u8).collect();
+
+    assert_eq!(
+        uploaded_path(upload(&harness, "large.bin", &content).await).await,
+        "large.bin"
     );
-    let request = format!(
-        "POST /v1/files/upload HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {SESSION_KEY}\r\n\
-         Content-Type: multipart/form-data; boundary={boundary}\r\nTransfer-Encoding: chunked\r\n\
-         Connection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
-        body.len()
+    assert_eq!(
+        std::fs::read(harness.workspace_root.join("large.bin")).expect("read"),
+        content
     );
 
+    let refused = auth(session_client().put(format!("{}/v1/files/content", harness.base_url)))
+        .json(&serde_json::json!({
+            "path": "large.txt",
+            "encoding": "utf8",
+            "content": "x".repeat(4 * REQUEST_LIMIT_BYTES as usize)
+        }))
+        .send()
+        .await
+        .expect("send");
+    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    let body: Value = refused.json().await.expect("json");
+    assert_eq!(body["error"]["code"], "request.too_large");
+}
+
+/// Send `request` as raw bytes, for framing reqwest does not offer, and return the response text
+/// once it holds `expected`.
+async fn raw_response(harness: &Harness, request: &[u8], expected: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const READ_CHUNK_BYTES: usize = 4096;
+    const DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
     let address = harness.base_url.trim_start_matches("http://");
     let mut stream = tokio::net::TcpStream::connect(address)
         .await
         .expect("connect");
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .expect("write request");
+    stream.write_all(request).await.expect("write request");
     let mut response = Vec::new();
-    stream
-        .read_to_end(&mut response)
-        .await
-        .expect("read response");
-    let response = String::from_utf8_lossy(&response);
-    assert!(response.starts_with("HTTP/1.1 413"), "response: {response}");
-    assert!(
-        response.contains("\"request.too_large\""),
-        "response: {response}"
-    );
+    let mut chunk = [0u8; READ_CHUNK_BYTES];
+    tokio::time::timeout(DEADLINE, async {
+        while !String::from_utf8_lossy(&response).contains(expected) {
+            let read = stream.read(&mut chunk).await.expect("read");
+            assert_ne!(
+                read, 0,
+                "connection closed before the response held `{expected}`"
+            );
+            response.extend_from_slice(&chunk[..read]);
+        }
+    })
+    .await
+    .expect("response before the deadline");
+    String::from_utf8_lossy(&response).into_owned()
 }
 
 #[tokio::test]
-async fn upload_to_missing_parent_returns_not_found() {
-    let harness = Harness::spawn().await;
-    let form = reqwest::multipart::Form::new()
-        .text("path", "nested/dir/demo.bin")
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(vec![0u8]).file_name("demo.bin"),
-        );
+async fn upload_declaring_a_length_past_its_cap_creates_nothing() {
+    const UPLOAD_CAP_BYTES: u64 = 1024;
+    let harness = Harness::spawn_with(|config| {
+        config.workspace.max_upload_bytes = Some(UPLOAD_CAP_BYTES);
+    })
+    .await;
 
-    let response = auth(session_client().post(format!("{}/v1/files/upload", harness.base_url)))
-        .multipart(form)
-        .send()
+    // No body follows the head: the refusal comes from the declared length alone.
+    let head = format!(
+        "POST /v1/files/upload?path=reports/over.bin HTTP/1.1\r\nHost: localhost\r\n\
+         Authorization: Bearer {SESSION_KEY}\r\nContent-Length: {}\r\n\r\n",
+        UPLOAD_CAP_BYTES + 1
+    );
+    let response = raw_response(&harness, head.as_bytes(), "workspace.too_large").await;
+    assert!(response.starts_with("HTTP/1.1 413 "), "{response}");
+    assert_eq!(entry_names(&harness.workspace_root), ["uploads"]);
+}
+
+#[tokio::test]
+async fn upload_of_undeclared_length_past_its_cap_leaves_nothing_behind() {
+    // Large enough that the body arrives in several chunks before one crosses the cap.
+    const UPLOAD_CAP_BYTES: usize = 1024 * 1024;
+    let harness = Harness::spawn_with(|config| {
+        config.workspace.max_upload_bytes = Some(UPLOAD_CAP_BYTES as u64);
+    })
+    .await;
+
+    let over_cap = UPLOAD_CAP_BYTES + 1;
+    let mut request = format!(
+        "POST /v1/files/upload?path=over.bin HTTP/1.1\r\nHost: localhost\r\n\
+         Authorization: Bearer {SESSION_KEY}\r\nTransfer-Encoding: chunked\r\n\r\n{over_cap:x}\r\n"
+    )
+    .into_bytes();
+    request.extend(std::iter::repeat_n(0u8, over_cap));
+    request.extend_from_slice(b"\r\n0\r\n\r\n");
+    let response = raw_response(&harness, &request, "workspace.too_large").await;
+    assert!(response.starts_with("HTTP/1.1 413 "), "{response}");
+    assert_eq!(entry_names(&harness.workspace_root), ["uploads"]);
+}
+
+#[tokio::test]
+async fn a_dropped_upload_leaves_nothing_behind() {
+    use tokio::io::AsyncWriteExt;
+
+    const DECLARED_BYTES: usize = 1024;
+    let harness = Harness::spawn().await;
+    let address = harness.base_url.trim_start_matches("http://");
+    let mut stream = tokio::net::TcpStream::connect(address)
         .await
-        .expect("send");
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let body: Value = response.json().await.expect("json");
-    assert_eq!(body["error"]["code"], "workspace.not_found");
+        .expect("connect");
+    let head = format!(
+        "POST /v1/files/upload?path=partial.bin HTTP/1.1\r\nHost: localhost\r\n\
+         Authorization: Bearer {SESSION_KEY}\r\nContent-Length: {DECLARED_BYTES}\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.expect("write head");
+    stream
+        .write_all(&[0u8; DECLARED_BYTES / 2])
+        .await
+        .expect("write half the body");
+
+    let root = harness.workspace_root.clone();
+    wait_until(|| entry_names(&root).len() == 2).await;
+    drop(stream);
+    wait_until(|| entry_names(&root) == ["uploads"]).await;
 }
 
 #[tokio::test]
@@ -796,20 +887,6 @@ async fn put_content(harness: &Harness, path: &str) -> reqwest::Response {
         .expect("send")
 }
 
-async fn upload(harness: &Harness, path: &str) -> reqwest::Response {
-    let form = reqwest::multipart::Form::new()
-        .text("path", path.to_owned())
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(b"changed".to_vec()).file_name("payload"),
-        );
-    auth(session_client().post(format!("{}/v1/files/upload", harness.base_url)))
-        .multipart(form)
-        .send()
-        .await
-        .expect("send")
-}
-
 async fn delete(harness: &Harness, path: &str) -> reqwest::Response {
     let url = reqwest::Url::parse_with_params(
         &format!("{}/v1/files", harness.base_url),
@@ -849,13 +926,20 @@ async fn mutations_refuse_symlinks_that_escape_at_the_target_and_a_parent() {
             &format!("PUT {path}"),
         )
         .await;
+    }
+    for path in ["dir/secret", "dir/new"] {
         assert_refused(
-            upload(&harness, path).await,
+            upload(&harness, path, b"changed").await,
             "workspace.symlink_escape",
             &format!("upload {path}"),
         )
         .await;
     }
+    // An upload never writes through the entry at its name; the link's name is taken.
+    assert_eq!(
+        uploaded_path(upload(&harness, "link", b"changed").await).await,
+        "link (2)"
+    );
     for path in ["dir/secret", "uploads/dir/secret"] {
         assert_refused(
             delete(&harness, path).await,
@@ -1015,22 +1099,15 @@ async fn workspace_websocket_publishes_on_upload_and_delete() {
     let mut stream = open_ws(&harness.base_url, &["workspace"]).await;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
-    let form = reqwest::multipart::Form::new()
-        .text("path", "evt.bin")
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(vec![1u8, 2, 3]).file_name("evt.bin"),
-        );
-    let upload = auth(session_client().post(format!("{}/v1/files/upload", harness.base_url)))
-        .multipart(form)
-        .send()
-        .await
-        .expect("send");
-    assert_eq!(upload.status(), StatusCode::OK);
+    assert_eq!(
+        uploaded_path(upload(&harness, "uploads/evt.bin", &[1, 2, 3]).await).await,
+        "uploads/evt.bin"
+    );
 
     let event = next_ws_event(&mut stream).await;
     assert_eq!(event["payload"]["kind"], "workspace.upload");
     assert_eq!(event["payload"]["data"]["path"], "uploads/evt.bin");
+    assert_eq!(event["payload"]["data"]["size"], 3);
 
     let delete = auth(session_client().delete(format!(
         "{}/v1/files?path=uploads/evt.bin",

@@ -311,6 +311,7 @@ pub(crate) fn starter_config(args: &InitArgs) -> Result<String> {
             runtime_user,
             sandbox: sandbox_from_args(args)?,
             max_file_bytes: STARTER_WORKSPACE_MAX_FILE_BYTES,
+            max_upload_bytes: None,
             code_sources: code_sources_from_args(args),
             data_sources: data_sources_from_args(args)?,
         },

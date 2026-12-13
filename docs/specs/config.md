@@ -126,7 +126,9 @@ headers = [{ name = "Authorization", value_ref = "LINEAR_API_KEY" }]
 
 `[workspace].root` and `[workspace].uploads` must be absolute paths. Workspace API paths are resolved under `root`; traversal outside the root is rejected. An absolute download path is resolved from `/` with the workload identity's credentials.
 
-`max_file_bytes` caps file reads, writes, and uploads. It is separate from the HTTP request body cap because workspace reads have no inbound request body.
+`max_file_bytes` caps file reads and writes. It is separate from the HTTP request body cap because workspace reads have no inbound request body.
+
+`max_upload_bytes` is optional and caps each file streamed to `POST /v1/files/upload`. It defaults to 1073741824 (1 GiB). Uploads sit outside the HTTP request body cap, so this field is their only size limit.
 
 Workspace sources can be declared for first-run materialization:
 

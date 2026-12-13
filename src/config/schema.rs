@@ -34,6 +34,9 @@ pub use self::updates::*;
 pub const DEFAULT_CUSTOM_MODEL_CONTEXT: u64 = 200_000;
 pub const DEFAULT_CUSTOM_MODEL_OUTPUT_MAX_TOKENS: u64 = 65_536;
 
+/// Per-file upload cap when `workspace.max_upload_bytes` is absent: 1 GiB.
+pub const DEFAULT_WORKSPACE_MAX_UPLOAD_BYTES: u64 = 1024 * 1024 * 1024;
+
 pub const DEFAULT_PERMISSION_REQUEST_TIMEOUT: &str = "5m";
 pub const DEFAULT_PERMISSION_TIMEOUT_ACTION: PermissionTimeoutAction =
     PermissionTimeoutAction::Deny;

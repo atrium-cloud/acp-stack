@@ -5,6 +5,7 @@
 //! [`crate::workload_fs::Executor`] jobs, so a workload identity's credentials decide what a link
 //! inside the root may reach.
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
@@ -24,6 +25,20 @@ const OWNER_MISMATCH_REASON: &str = "target is owned by another user";
 const WORKSPACE_RELATIVE_REASON: &str = "must be a workspace-relative path";
 /// Anchor of a walk over an absolute path.
 pub const FILESYSTEM_ROOT: &str = "/";
+/// Names an upload tries before giving up: its own, then `name (2)` through `name (1000)`.
+const UPLOAD_NAME_ATTEMPTS: u32 = 1000;
+/// Number of the first numbered name an upload falls back to.
+const FIRST_NUMBERED_NAME: u32 = 2;
+/// Text around the number in a numbered upload name: `data (2).csv`.
+const NUMBERED_NAME_OPEN: &str = " (";
+const NUMBERED_NAME_CLOSE: &str = ")";
+/// Longest file name, in bytes, the filesystem accepts.
+const FILE_NAME_MAX_BYTES: usize = 255;
+/// Longest upload file name, in bytes: its last numbered form, ` (1000)` added, still fits.
+const UPLOAD_FILE_NAME_MAX_BYTES: usize = FILE_NAME_MAX_BYTES
+    - NUMBERED_NAME_OPEN.len()
+    - (UPLOAD_NAME_ATTEMPTS.ilog10() + 1) as usize
+    - NUMBERED_NAME_CLOSE.len();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PathIntent {
@@ -242,6 +257,100 @@ pub fn write_file(
     workload_fs::write_file_atomic(anchor, relative, content, options)
         .map_err(|error| workspace_error(error, requested, PathIntent::WriteOrCreate))?;
     file_metadata(anchor, relative, requested)
+}
+
+/// An upload staged as a temporary file in the folder it lands in.
+#[derive(Debug)]
+pub struct StagedUpload {
+    staged: workload_fs::StagedFile,
+    folder: PathBuf,
+    file_name: OsString,
+    requested: String,
+}
+
+/// Validate `requested` as the path of a file to upload: it ends in a file name short enough to
+/// take its numbered forms.
+pub fn upload_relative_path(requested: &str) -> Result<PathBuf> {
+    let invalid = |reason: String| StackError::WorkspacePathInvalid {
+        reason,
+        requested: requested.to_owned(),
+    };
+    let relative = workspace_relative_path(requested, PathIntent::WriteOrCreate)?;
+    if requested.ends_with('/') {
+        return Err(invalid(
+            "path must end with a file name, not `/`".to_owned(),
+        ));
+    }
+    if relative
+        .file_name()
+        .is_some_and(|name| name.len() > UPLOAD_FILE_NAME_MAX_BYTES)
+    {
+        return Err(invalid(format!(
+            "file name must be at most {UPLOAD_FILE_NAME_MAX_BYTES} bytes"
+        )));
+    }
+    Ok(relative)
+}
+
+/// Stage an upload to `relative`: create its missing folders and a temporary file in its folder,
+/// returned open for writing.
+pub fn stage_upload(
+    anchor: &Anchor,
+    relative: &Path,
+    requested: &str,
+    options: &WriteOptions,
+) -> Result<(StagedUpload, std::fs::File)> {
+    let (Some(folder), Some(file_name)) = (relative.parent(), relative.file_name()) else {
+        return Err(StackError::WorkspacePathInvalid {
+            reason: "must name a specific file inside the workspace".to_owned(),
+            requested: requested.to_owned(),
+        });
+    };
+    let (staged, file) = workload_fs::stage_file(anchor, folder, options)
+        .map_err(|error| workspace_error(error, requested, PathIntent::WriteOrCreate))?;
+    let upload = StagedUpload {
+        staged,
+        folder: folder.to_path_buf(),
+        file_name: file_name.to_owned(),
+        requested: requested.to_owned(),
+    };
+    Ok((upload, file))
+}
+
+impl StagedUpload {
+    /// Publish under the requested name or, when an entry holds it, the first free numbered name
+    /// (`data (2).csv`), never replacing an entry. Returns the final workspace-relative path. A
+    /// failed publish discards the staged file.
+    pub fn publish(self) -> Result<PathBuf> {
+        let name = self
+            .staged
+            .publish(numbered_names(self.file_name))
+            .map_err(|error| workspace_error(error, &self.requested, PathIntent::WriteOrCreate))?;
+        Ok(self.folder.join(name))
+    }
+
+    /// Remove the staged file.
+    pub fn discard(self) {
+        self.staged.discard();
+    }
+}
+
+/// `data.csv`, then `data (2).csv`, `data (3).csv`, and so on. A name with no extension, a dotfile
+/// included, takes the number at its end.
+fn numbered_names(file_name: OsString) -> impl Iterator<Item = OsString> {
+    let name = Path::new(&file_name);
+    let stem = name.file_stem().unwrap_or(&file_name).to_owned();
+    let extension = name.extension().map(OsStr::to_owned);
+    let numbered = (FIRST_NUMBERED_NAME..=UPLOAD_NAME_ATTEMPTS).map(move |number| {
+        let mut candidate = stem.clone();
+        candidate.push(format!("{NUMBERED_NAME_OPEN}{number}{NUMBERED_NAME_CLOSE}"));
+        if let Some(extension) = &extension {
+            candidate.push(".");
+            candidate.push(extension);
+        }
+        candidate
+    });
+    std::iter::once(file_name).chain(numbered)
 }
 
 /// Remove the regular file or symlink at `relative`; a symlink is removed as a link and its target
@@ -774,6 +883,103 @@ mod tests {
         assert_eq!(written.size, 5);
         let metadata = fs::symlink_metadata(root.path().join("note.md")).expect("metadata");
         assert_eq!((metadata.uid(), metadata.gid()), (entry.uid, entry.gid));
+    }
+
+    #[test]
+    fn numbered_names_keep_the_extension_last() {
+        let first_three = |name: &str| -> Vec<OsString> {
+            numbered_names(OsString::from(name)).take(3).collect()
+        };
+        assert_eq!(
+            first_three("data.csv"),
+            ["data.csv", "data (2).csv", "data (3).csv"]
+        );
+        assert_eq!(first_three("notes"), ["notes", "notes (2)", "notes (3)"]);
+        assert_eq!(first_three(".env"), [".env", ".env (2)", ".env (3)"]);
+    }
+
+    #[test]
+    fn upload_file_names_leave_room_for_the_last_numbered_name() {
+        let extension = ".csv";
+        let longest = format!(
+            "{}{extension}",
+            "a".repeat(UPLOAD_FILE_NAME_MAX_BYTES - extension.len())
+        );
+        assert!(upload_relative_path(&format!("reports/{longest}")).is_ok());
+        let last = numbered_names(OsString::from(&longest))
+            .last()
+            .expect("numbered names");
+        assert_eq!(last.len(), FILE_NAME_MAX_BYTES);
+        assert_invalid(
+            upload_relative_path(&format!("reports/a{longest}")).expect_err("one byte over"),
+            "file name must be at most",
+        );
+    }
+
+    #[test]
+    fn upload_path_must_end_with_a_file_name() {
+        for requested in ["uploads/", "reports/q4/"] {
+            assert_invalid(
+                upload_relative_path(requested).expect_err(requested),
+                "not `/`",
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires CAP_SETUID/CAP_SETGID and ACPS_TEST_WORKLOAD_USER"]
+    fn workload_upload_lands_owned_by_the_identity_in_new_folders() {
+        use std::io::Write as _;
+        use std::os::unix::fs::MetadataExt as _;
+
+        let user = std::env::var("ACPS_TEST_WORKLOAD_USER").expect("ACPS_TEST_WORKLOAD_USER");
+        let entry = crate::ownership::lookup_user(&user)
+            .expect("lookup")
+            .expect("workload user exists");
+        let profile = SandboxProfile {
+            config: Default::default(),
+            identity: Some(crate::runtime::sandbox::WorkloadIdentity {
+                name: user,
+                uid: entry.uid,
+                gid: entry.gid,
+                home: entry.home,
+            }),
+        };
+        let root = tempfile::tempdir().expect("tempdir");
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o777))
+            .expect("open the root to the workload user");
+        let options = WriteOptions {
+            create_parents: true,
+            ..workload_write_options(&profile)
+        };
+        let executor = profile.executor();
+        let root_path = root.path().to_path_buf();
+        let (staged, mut file) = executor
+            .run(workload_fs::DEFAULT_JOB_TIMEOUT, move || {
+                let anchor = open_root(&root_path, "reports/q4/data.csv")?;
+                stage_upload(
+                    &anchor,
+                    Path::new("reports/q4/data.csv"),
+                    "reports/q4/data.csv",
+                    &options,
+                )
+            })
+            .expect("stage as the workload");
+        file.write_all(b"a,b").expect("fill the staged file");
+        let published = executor
+            .run(workload_fs::DEFAULT_JOB_TIMEOUT, move || staged.publish())
+            .expect("publish as the workload");
+
+        assert_eq!(published, PathBuf::from("reports/q4/data.csv"));
+        for owned in ["reports", "reports/q4", "reports/q4/data.csv"] {
+            let metadata = fs::symlink_metadata(root.path().join(owned)).expect("metadata");
+            assert_eq!(
+                (metadata.uid(), metadata.gid()),
+                (entry.uid, entry.gid),
+                "{owned}"
+            );
+        }
     }
 
     #[test]
