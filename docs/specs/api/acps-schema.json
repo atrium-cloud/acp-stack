@@ -1183,6 +1183,23 @@
           }
         }
       },
+      "SessionsDeleteParams": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "only_blank": {
+            "type": "boolean",
+            "description": "Delete the session only while it is blank; otherwise answer `deleted: false`\nand leave it untouched.",
+            "default": false
+          }
+        }
+      },
       "SessionsEventsParams": {
         "type": "object",
         "properties": {
@@ -1296,6 +1313,11 @@
               "null"
             ],
             "description": "List the direct subagents of this session instead of the sessions that are\nno subagent's."
+          },
+          "exclude_blank": {
+            "type": "boolean",
+            "description": "Leave out blank sessions: those created through `session/new` and never prompted.",
+            "default": false
           }
         }
       },
@@ -6789,6 +6811,10 @@
               }
             ],
             "description": "Set for a subagent session: an agent-created child of another session."
+          },
+          "blank": {
+            "type": "boolean",
+            "description": "Whether the session is blank: created through `session/new` and never prompted.\nA session the ACP session-list sync imported, a fork, and a subagent are never blank."
           }
         },
         "required": [
@@ -6804,7 +6830,8 @@
           "metadata_json",
           "change_seq",
           "event_seq",
-          "subagent"
+          "subagent",
+          "blank"
         ]
       },
       "IgnoredFeature": {

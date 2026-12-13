@@ -1,8 +1,33 @@
 //! Session row queries and mutations.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::*;
+
+/// `seq` of the first event in a session's log.
+const FIRST_SESSION_EVENT_SEQ: u64 = 1;
+
+/// SQL condition on a `sessions` row that holds when the session is blank: created through
+/// `session/new` and never prompted. A fork holds its parent's history and a subagent
+/// belongs to its parent. The `session/new` path appends `session.created` as the session's
+/// first event, so a row the list sync inserted reads not blank on one index seek.
+fn blank_session_predicate() -> String {
+    format!(
+        r#"(
+    NOT EXISTS (SELECT 1 FROM prompts WHERE prompts.session_id = sessions.id)
+    AND json_type(sessions.metadata_json, '$.fork') IS NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM session_subagents WHERE session_subagents.session_id = sessions.id
+    )
+    AND EXISTS (
+        SELECT 1 FROM events first_event INDEXED BY events_session_seq_idx
+        WHERE first_event.session_id = sessions.id
+          AND first_event.seq = {FIRST_SESSION_EVENT_SEQ}
+          AND first_event.kind = '{EVENT_KIND_SESSION_CREATED}'
+    )
+)"#
+    )
+}
 
 /// `query_session_status_window`'s statement, kept apart so its query plan is testable.
 /// ?1 window start, ?2 user actor, ?3 agent actor, ?4 ACP event source, ?5 target id or
@@ -395,6 +420,9 @@ impl StateStore {
                 bindings.push(rusqlite::types::Value::Text(parent_session_id.to_owned()));
             }
         }
+        if filter.exclude_blank {
+            sql.push_str(&format!(" AND NOT {}", blank_session_predicate()));
+        }
         if let Some(after) = filter.after_id {
             match filter.order {
                 LogOrder::Desc => sql.push_str(
@@ -415,6 +443,29 @@ impl StateStore {
         let rows =
             statement.query_map(rusqlite::params_from_iter(bindings.iter()), row_to_session)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Those of `session_ids` that are blank: created through `session/new`, never
+    /// prompted, and neither a fork nor a subagent.
+    pub fn blank_session_ids(&self, session_ids: &[&str]) -> Result<HashSet<String>> {
+        if session_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let placeholders = vec!["?"; session_ids.len()].join(", ");
+        let mut statement = self.connection().prepare(&format!(
+            "SELECT id FROM sessions WHERE id IN ({placeholders}) AND {}",
+            blank_session_predicate()
+        ))?;
+        let ids = statement
+            .query_map(rusqlite::params_from_iter(session_ids), |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
+    pub fn is_session_blank(&self, session_id: &str) -> Result<bool> {
+        Ok(!self.blank_session_ids(&[session_id])?.is_empty())
     }
 
     pub fn get_session(&self, id: &str) -> Result<Option<SessionRecord>> {
@@ -1432,6 +1483,204 @@ mod tests {
                 );
             }
         }
+    }
+
+    const BLANK_TEST_TARGET: &str = "target_a";
+
+    /// A row and its `session.created` event, as the `session/new` path writes them.
+    fn create_session(store: &StateStore, id: &str, metadata_json: &str) {
+        store
+            .insert_session_for_target(
+                BLANK_TEST_TARGET,
+                format!("agent_{id}"),
+                NewSessionRecord {
+                    id: id.to_owned(),
+                    agent_id: BLANK_TEST_TARGET.to_owned(),
+                    cwd: "/work".to_owned(),
+                    title: None,
+                    metadata_json: metadata_json.to_owned(),
+                },
+            )
+            .expect("session inserted");
+        store
+            .append_session_event(
+                id,
+                "info",
+                EVENT_KIND_SESSION_CREATED,
+                "session created",
+                "{}",
+            )
+            .expect("session.created recorded");
+    }
+
+    fn prompt_session(store: &StateStore, session_id: &str) {
+        store
+            .insert_prompt(NewPromptRecord {
+                id: next_prompt_id(),
+                session_id: session_id.to_owned(),
+                prompt_json: "[]".to_owned(),
+            })
+            .expect("prompt inserted");
+    }
+
+    fn list_agent_session(store: &StateStore, agent_session_id: &str) {
+        store
+            .upsert_listed_sessions_for_target(
+                BLANK_TEST_TARGET,
+                vec![ListedSessionRecord {
+                    id: next_session_id(),
+                    agent_session_id: agent_session_id.to_owned(),
+                    agent_id: BLANK_TEST_TARGET.to_owned(),
+                    cwd: "/work".to_owned(),
+                    title: None,
+                    updated_at: None,
+                    metadata_json: serde_json::json!({
+                        "source": "agent_list",
+                        "agent_session_id": agent_session_id,
+                    })
+                    .to_string(),
+                }],
+            )
+            .expect("listed session upserted");
+    }
+
+    #[test]
+    fn only_an_unprompted_created_session_is_blank() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = migrated_store(&dir);
+        create_session(&store, "sess_created", "{}");
+        create_session(&store, "sess_prompted", "{}");
+        prompt_session(&store, "sess_prompted");
+        create_session(
+            &store,
+            "sess_fork",
+            r#"{"fork":{"parent_session_id":"sess_prompted","strategy":"acp_native"}}"#,
+        );
+        list_agent_session(&store, "agent_listed");
+        let listed = store
+            .get_session_by_target_agent_session_id(BLANK_TEST_TARGET, "agent_listed")
+            .expect("listed lookup")
+            .expect("listed row");
+        let subagent = match store
+            .record_subagent_update(
+                "sess_prompted",
+                r#"{"sessionId":"agent_sess_prompted","update":{"sessionUpdate":"subagent_update","sessionId":"agent_child"}}"#,
+                SubagentPatch {
+                    agent_session_id: "agent_child".to_owned(),
+                    title: FieldPatch::Keep,
+                    description: FieldPatch::Keep,
+                    state_json: FieldPatch::Keep,
+                    cancel_granted: None,
+                },
+                &[],
+            )
+            .expect("subagent announced")
+        {
+            SubagentApplied::Announced {
+                child_session_id, ..
+            } => child_session_id,
+            other => panic!("expected an announcement, got {other:?}"),
+        };
+
+        let blank = store
+            .blank_session_ids(&[
+                "sess_created",
+                "sess_prompted",
+                "sess_fork",
+                &listed.id,
+                &subagent,
+                "sess_unknown",
+            ])
+            .expect("blank ids");
+        assert_eq!(blank, HashSet::from(["sess_created".to_owned()]));
+    }
+
+    #[test]
+    fn a_created_session_stays_blank_once_the_agent_lists_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = migrated_store(&dir);
+        create_session(&store, "sess_created", "{}");
+        list_agent_session(&store, "agent_sess_created");
+
+        let created = store
+            .get_session("sess_created")
+            .expect("created lookup")
+            .expect("created row");
+        assert!(created.metadata_json.contains("agent_list"));
+        assert!(store.is_session_blank("sess_created").expect("blank"));
+    }
+
+    #[test]
+    fn blankness_reads_only_the_first_event_of_the_log() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = migrated_store(&dir);
+        create_session(&store, "sess_created", "{}");
+        list_agent_session(&store, "agent_loaded");
+        let loaded = store
+            .get_session_by_target_agent_session_id(BLANK_TEST_TARGET, "agent_loaded")
+            .expect("loaded lookup")
+            .expect("loaded row");
+        for session_id in ["sess_created", loaded.id.as_str()] {
+            store
+                .append_session_event(session_id, "info", "session.loaded", "session loaded", "{}")
+                .expect("load recorded");
+            for _ in 0..20 {
+                store
+                    .append_session_event_with_source(
+                        session_id,
+                        "info",
+                        EVENT_KIND_SESSION_UPDATE,
+                        EVENT_SOURCE_ACP,
+                        "ACP session update",
+                        "{}",
+                    )
+                    .expect("replayed update recorded");
+            }
+        }
+
+        let blank = store
+            .blank_session_ids(&["sess_created", &loaded.id])
+            .expect("blank ids");
+        assert_eq!(blank, HashSet::from(["sess_created".to_owned()]));
+
+        let plan = query_plan(
+            &store,
+            &format!(
+                "SELECT id FROM sessions WHERE {}",
+                blank_session_predicate()
+            ),
+            &[],
+        );
+        assert!(
+            plan.iter()
+                .any(|step| step.starts_with("SEARCH first_event")
+                    && step.ends_with("events_session_seq_idx (session_id=? AND seq=?)")),
+            "the first-event lookup is not a point seek: {plan:#?}"
+        );
+    }
+
+    #[test]
+    fn excluding_blank_sessions_filters_before_the_limit() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = migrated_store(&dir);
+        create_session(&store, "sess_prompted", "{}");
+        prompt_session(&store, "sess_prompted");
+        create_session(&store, "sess_newer_blank", "{}");
+        let listed_ids = |exclude_blank: bool| -> Vec<String> {
+            store
+                .query_sessions(SessionFilter {
+                    limit: 1,
+                    exclude_blank,
+                    ..Default::default()
+                })
+                .expect("sessions")
+                .into_iter()
+                .map(|session| session.id)
+                .collect()
+        };
+
+        assert_eq!(listed_ids(false), ["sess_newer_blank"]);
+        assert_eq!(listed_ids(true), ["sess_prompted"]);
     }
 
     #[test]

@@ -100,11 +100,11 @@ use crate::state::{
     EVENT_KIND_MCP_SESSION_SKIPPED, EVENT_KIND_PROMPT_ERRORED, EVENT_KIND_PROMPT_INFERENCE_FAILED,
     EVENT_KIND_PROMPT_SETTLED, EVENT_KIND_PROMPT_STALL_RESOLVED, EVENT_KIND_PROMPT_USAGE_REPORTED,
     EVENT_KIND_SESSION_AVAILABLE, EVENT_KIND_SESSION_CANCEL_REQUESTED,
-    EVENT_KIND_SESSION_CAPABILITY_IGNORED, EVENT_KIND_SESSION_UPDATE, EVENT_SOURCE_ACP,
-    EVENT_SOURCE_SYSTEM, FailureClass, ListedSessionRecord, NewPromptRecord, NewSessionRecord,
-    PROMPT_SETTLED_EVENT_MESSAGE, PromptRecord, PromptSettle, PromptSettlement, PromptStatus,
-    SESSION_STATUS_ACTIVE, SESSION_STATUS_CLOSED, SessionRecord, StateHandle, StateStore,
-    next_prompt_id, next_prompt_message_id, next_session_id, prompt_outcome_payload,
+    EVENT_KIND_SESSION_CAPABILITY_IGNORED, EVENT_KIND_SESSION_CREATED, EVENT_KIND_SESSION_UPDATE,
+    EVENT_SOURCE_ACP, EVENT_SOURCE_SYSTEM, FailureClass, ListedSessionRecord, NewPromptRecord,
+    NewSessionRecord, PROMPT_SETTLED_EVENT_MESSAGE, PromptRecord, PromptSettle, PromptSettlement,
+    PromptStatus, SESSION_STATUS_ACTIVE, SESSION_STATUS_CLOSED, SessionRecord, StateHandle,
+    StateStore, next_prompt_id, next_prompt_message_id, next_session_id, prompt_outcome_payload,
 };
 
 use self::bridge::*;

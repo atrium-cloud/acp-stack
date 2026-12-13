@@ -53,6 +53,9 @@ pub(crate) struct SessionsListParams {
     /// List the direct subagents of this session instead of the sessions that are
     /// no subagent's.
     parent_session_id: Option<String>,
+    /// Leave out blank sessions: those created through `session/new` and never prompted.
+    #[serde(default)]
+    exclude_blank: bool,
 }
 
 pub(crate) async fn sessions_list_handler(
@@ -77,7 +80,7 @@ pub(crate) async fn sessions_list_handler(
         target.supervisor.last_listed_sessions_sync().await
     };
     let list_target_id = target.target_id.clone();
-    let (sessions, mut subagents) = state
+    let (sessions, mut subagents, blank_ids) = state
         .state
         .read(move |store| {
             let bounds = store.session_update_bounds()?;
@@ -91,11 +94,17 @@ pub(crate) async fn sessions_list_handler(
                     Some(parent_session_id) => SessionTree::ChildrenOf(parent_session_id),
                     None => SessionTree::Roots,
                 },
+                exclude_blank: params.exclude_blank,
                 ..Default::default()
             })?;
             let ids: Vec<&str> = sessions.iter().map(|session| session.id.as_str()).collect();
             let subagents = store.get_subagents(&ids)?;
-            Ok((sessions, subagents))
+            let blank_ids = if params.exclude_blank {
+                Default::default()
+            } else {
+                store.blank_session_ids(&ids)?
+            };
+            Ok((sessions, subagents, blank_ids))
         })
         .await?;
     let feed_epoch = state.state.feed_epoch().to_owned();
@@ -104,7 +113,8 @@ pub(crate) async fn sessions_list_handler(
             .into_iter()
             .map(|session| {
                 let subagent = subagents.remove(&session.id);
-                SessionResponse::from(session).with_subagent(subagent)
+                let blank = blank_ids.contains(&session.id);
+                SessionResponse::new(session, blank).with_subagent(subagent)
             })
             .collect(),
         agent_sync: agent_sync.into(),

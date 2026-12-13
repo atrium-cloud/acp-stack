@@ -245,6 +245,7 @@ pub(crate) async fn logs_sessions_handler(
                 after_id: params.after.as_deref(),
                 target_id: None,
                 tree: crate::state::SessionTree::All,
+                exclude_blank: false,
                 order,
             })
         })

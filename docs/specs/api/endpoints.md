@@ -746,8 +746,9 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
 ### `GET /v1/sessions`
 
 - Tier: `session`
-- Request: filters accept `limit`, time bounds, and range values. Duration suffixes such as `30m`, `12h`, `60d`, `8w`, `6mo`, and `1y` are interpreted relative to request time. `sync=true` runs the ACP session-list sync before reading. `parent_session_id=<id>` lists that session's direct subagents; without it the list holds root sessions only.
+- Request: filters accept `limit`, time bounds, and range values. Duration suffixes such as `30m`, `12h`, `60d`, `8w`, `6mo`, and `1y` are interpreted relative to request time. `sync=true` runs the ACP session-list sync before reading. `parent_session_id=<id>` lists that session's direct subagents; without it the list holds root sessions only. `exclude_blank=true` leaves blank sessions out of the list before `limit` applies.
 - Response: `{ sessions, agent_sync, feed_epoch }`.
+    - The session object's `blank` is true for a session created through `POST /v1/sessions` that has no prompt yet, including one a later ACP session-list sync lists. A session the sync imported, a fork, and a subagent are never blank.
     - Each session carries `change_seq`, its position in the change feed, and `event_seq`, the `seq` of its newest event (`0` when it has none). The session object every `/v1/sessions` route returns carries both.
     - The session object's `subagent` is `null` except on a subagent session, where it is `{ parent_session_id, root_session_id, title, description, state, state_current, can_cancel }`. `state` is the ACP work state the agent last reported, verbatim. `state_current` tells whether the live agent connection reported it; agent restarts clear it. `can_cancel` is the agent's per-subagent `cancel` grant.
     - `feed_epoch` names the change-feed epoch the `change_seq` values belong to (see `GET /v1/sessions/-/changes`).
@@ -985,10 +986,11 @@ The `agent.inference_*` codes carry a sanitized public message of the form `"inf
 ### `POST /v1/sessions/{id}/delete`
 
 - Tier: `session`
-- Request: none.
+- Request: none. Query: optional `target_id`, and `only_blank=true` to delete the session only while it is blank (see `GET /v1/sessions`).
 - Response: includes a `deleted` boolean.
 - Errors: `409 session.subagent_restricted` is returned for a subagent session.
 - Notes:
+    - With `only_blank=true`, a session that is not blank, a subagent among them, is left untouched and answers `deleted: false`. The check and the delete hold the session as a prompt submission does, so a prompt either lands first and keeps the session or waits and finds it deleted. The Agent hears of the delete only after the check passes.
     - Hard-deletes local history at once, the session's subagent sessions included, and answers `deleted: true` whatever Agent owns the session and whether or not it runs.
     - Sends ACP `session/delete` to the owning Agent at once when it is running and otherwise when it next runs, up to three attempts.
     - The deletion leaves a tombstone per deleted session: `GET /v1/sessions/-/changes` reports it with `deleted: true`, and the other per-session routes answer the id with `410 session.deleted`.

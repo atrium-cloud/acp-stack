@@ -43,7 +43,8 @@ pub(crate) async fn sessions_close_handler(
         )
         .await;
     }
-    Ok(ApiSuccess::new(SessionResponse::from(record)))
+    let blank = session_is_blank(&state, &id).await?;
+    Ok(ApiSuccess::new(SessionResponse::new(record, blank)))
 }
 
 pub(crate) async fn sessions_detach_handler(
@@ -61,7 +62,8 @@ pub(crate) async fn sessions_detach_handler(
         )
         .await;
     }
-    Ok(ApiSuccess::new(SessionResponse::from(record)))
+    let blank = session_is_blank(&state, &id).await?;
+    Ok(ApiSuccess::new(SessionResponse::new(record, blank)))
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -70,10 +72,20 @@ pub(crate) struct SessionsDeleteResponse {
     deleted: bool,
 }
 
+#[derive(Deserialize, Default, schemars::JsonSchema)]
+pub(crate) struct SessionsDeleteParams {
+    #[serde(default, alias = "target")]
+    target_id: Option<String>,
+    /// Delete the session only while it is blank; otherwise answer `deleted: false`
+    /// and leave it untouched.
+    #[serde(default)]
+    only_blank: bool,
+}
+
 pub(crate) async fn sessions_delete_handler(
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Query(params): Query<SessionsTargetParams>,
+    Query(params): Query<SessionsDeleteParams>,
 ) -> std::result::Result<ApiSuccess<SessionsDeleteResponse>, StackError> {
     // Unknown ids are a silent success per ACP session/delete, so this uses a single lookup rather
     // than the shared resolvers, which would turn a concurrent delete racing this handler into a 404.
@@ -104,16 +116,27 @@ pub(crate) async fn sessions_delete_handler(
     }
     let target = state.existing_session_target(&stored_target_id).await?;
     // The supervisor settles the session's pending permissions before the local wipe.
-    let deleted = target
-        .supervisor
-        .delete_session(
-            &id,
-            &state.state,
-            &state.permissions,
-            SESSION_DELETED_PERMISSION_REASON,
-        )
-        .await?
-        .is_some();
+    let supervisor = &target.supervisor;
+    let deleted = if params.only_blank {
+        supervisor
+            .delete_blank_session(
+                &id,
+                &state.state,
+                &state.permissions,
+                SESSION_DELETED_PERMISSION_REASON,
+            )
+            .await?
+    } else {
+        supervisor
+            .delete_session(
+                &id,
+                &state.state,
+                &state.permissions,
+                SESSION_DELETED_PERMISSION_REASON,
+            )
+            .await?
+    }
+    .is_some();
     Ok(ApiSuccess::new(SessionsDeleteResponse {
         session_id: id,
         deleted,

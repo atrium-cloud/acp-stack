@@ -3,7 +3,7 @@
   "version": "0.1.24",
   "schema": "acps-schema.json",
   "definitions": {
-    "request": 72,
+    "request": 73,
     "response": 187,
     "config": 56
   }

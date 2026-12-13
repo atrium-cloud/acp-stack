@@ -694,7 +694,7 @@ acps sessions close <session-id> [--session-key <key>]
 
 ### Output
 
-- `sessions list` shows the durable local session list after any supported ACP session-list sync. Sessions discovered from the agent but not loaded locally are shown as `available`. Subagent sessions appear only under `--parent`.
+- `sessions list` shows the durable local session list after any supported ACP session-list sync. Sessions discovered from the agent but not loaded locally are shown as `available`. Subagent sessions appear only under `--parent`. Blank sessions, created and never prompted, are left out.
 - `sessions list` and `sessions status` use the local read-only socket and do not require a session key.
 - `sessions status` prints sessions with activity in the window and a derived turn state such as `prompt_sent`, `working`, `permission_required`, `done`, or `error`.
 - `sessions commands list` prints the slash commands the agent last advertised for the session over ACP.

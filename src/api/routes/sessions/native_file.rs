@@ -51,7 +51,8 @@ pub(crate) async fn sessions_native_file_import_handler(
     ensure_session_cwd(&state, file.cwd_relative.clone()).await?;
     write_session_file(&workload, &file, body.content.into_bytes())?;
     match load_imported_session(&state, &target, agent_session_id).await {
-        Ok(record) => Ok(ApiSuccess::new(SessionResponse::from(record))),
+        // The imported row is Agent-listed.
+        Ok(record) => Ok(ApiSuccess::new(SessionResponse::new(record, false))),
         Err(error) => {
             discard_import(&state, &target, &workload, &file).await;
             Err(error)

@@ -49,6 +49,7 @@ pub(super) enum AcpsRequestTypes {
     ),
     SessionsChangeFeedParams(crate::api::routes::sessions::list::SessionsChangeFeedParams),
     SessionsCreateBody(crate::api::routes::sessions::lifecycle::SessionsCreateBody),
+    SessionsDeleteParams(crate::api::routes::sessions::teardown::SessionsDeleteParams),
     SessionsEventsParams(crate::api::routes::sessions::events::SessionsEventsParams),
     SessionsForkBody(crate::api::routes::sessions::lifecycle::SessionsForkBody),
     SessionsListParams(crate::api::routes::sessions::list::SessionsListParams),

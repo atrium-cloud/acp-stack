@@ -238,7 +238,7 @@ impl AgentSupervisor {
                 if let Err(error) = store.append_session_event(
                     &inserted.id,
                     "info",
-                    "session.created",
+                    EVENT_KIND_SESSION_CREATED,
                     "session created",
                     &json!({
                         "target_id": &target_id,
@@ -862,6 +862,30 @@ impl AgentSupervisor {
             .await;
         forget().await;
         deleted
+    }
+
+    /// [`Self::delete_session`] for a session that is still blank (see
+    /// `StateStore::blank_session_ids`); any other id returns `Ok(None)` untouched. The locks
+    /// are held as a submit holds them, so no prompt row lands between the check and the wipe,
+    /// and the Agent is told of the delete only once the check passed.
+    pub async fn delete_blank_session(
+        &self,
+        session_id: &str,
+        state: &StateHandle,
+        permissions: &PermissionService,
+        permission_reason: &str,
+    ) -> Result<Option<SessionRecord>> {
+        let _dispatch_guard = self.dispatch_gate.read().await;
+        let _session_guard = self.session_locks.lock(session_id).await;
+        let check_session_id = session_id.to_owned();
+        let blank = state
+            .read(move |store| store.is_session_blank(&check_session_id))
+            .await?;
+        if !blank {
+            return Ok(None);
+        }
+        self.delete_session(session_id, state, permissions, permission_reason)
+            .await
     }
 
     /// `POST /v1/sessions/{id}/config-options`. Forwards one `session/set_config_option` and

@@ -867,6 +867,92 @@ mod tests {
         assert_eq!(supervisor.session_locks.len(), 0);
     }
 
+    /// A row and its `session.created` event, as [`AgentSupervisor::create_session`] writes them.
+    async fn create_session(state: &StateHandle, session_id: &str) {
+        let session_id = session_id.to_owned();
+        state
+            .write(move |store| {
+                store.insert_session_for_target(
+                    TARGET_ID,
+                    format!("agent_{session_id}"),
+                    NewSessionRecord {
+                        id: session_id.clone(),
+                        agent_id: TARGET_ID.to_owned(),
+                        cwd: "/workspace".to_owned(),
+                        title: None,
+                        metadata_json: "{}".to_owned(),
+                    },
+                )?;
+                store.append_session_event(
+                    &session_id,
+                    "info",
+                    EVENT_KIND_SESSION_CREATED,
+                    "session created",
+                    "{}",
+                )
+            })
+            .await
+            .expect("session inserted");
+    }
+
+    async fn insert_prompt(state: &StateHandle, session_id: &str) {
+        let session_id = session_id.to_owned();
+        state
+            .write(move |store| {
+                store.insert_prompt(NewPromptRecord {
+                    id: next_prompt_id(),
+                    session_id,
+                    prompt_json: "[]".to_owned(),
+                })
+            })
+            .await
+            .expect("prompt inserted");
+    }
+
+    async fn session_exists(state: &StateHandle, session_id: &str) -> bool {
+        let session_id = session_id.to_owned();
+        state
+            .read(move |store| store.get_session(&session_id))
+            .await
+            .expect("session read")
+            .is_some()
+    }
+
+    #[tokio::test]
+    async fn a_blank_only_delete_spares_a_session_a_submission_prompted_while_it_waited() {
+        let (_tempdir, state) = started_state();
+        let supervisor = AgentSupervisor::new();
+        let permissions = PermissionService::new(
+            state.clone(),
+            EventHub::new(),
+            PERMISSION_TIMEOUT,
+            PermissionTimeoutAction::Deny,
+            AcpPromptAction::Ask,
+        );
+        let delete_blank = |session_id: &'static str| {
+            supervisor.delete_blank_session(session_id, &state, &permissions, "session-deleted")
+        };
+        create_session(&state, "sess_draft").await;
+        create_session(&state, "sess_raced").await;
+
+        let submission = supervisor.session_locks.lock("sess_raced").await;
+        let mut raced = Box::pin(delete_blank("sess_raced"));
+        assert!((&mut raced).now_or_never().is_none());
+        insert_prompt(&state, "sess_raced").await;
+        drop(submission);
+        let raced = tokio::time::timeout(UNBLOCKED_BUDGET, raced)
+            .await
+            .expect("the delete proceeds once the submission is done")
+            .expect("guarded delete");
+        assert!(raced.is_none());
+        assert!(session_exists(&state, "sess_raced").await);
+
+        // With no agent running, the delete is local only.
+        let drafted = delete_blank("sess_draft").await.expect("guarded delete");
+        assert!(drafted.is_some());
+        assert!(!session_exists(&state, "sess_draft").await);
+    }
+
     #[test]
     fn a_cancel_with_no_live_prompt_succeeds() {
         assert_eq!(cancel_settle_verdict(&[]), CancelSettleVerdict::Cancelled);

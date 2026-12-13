@@ -82,6 +82,9 @@ pub(crate) struct SessionResponse {
     ignored: Vec<crate::runtime::agent::acp_bridge::IgnoredFeature>,
     /// Set for a subagent session: an agent-created child of another session.
     subagent: Option<SubagentResponse>,
+    /// Whether the session is blank: created through `session/new` and never prompted.
+    /// A session the ACP session-list sync imported, a fork, and a subagent are never blank.
+    blank: bool,
 }
 
 /// A subagent session's place in its tree and the agent's latest report on it.
@@ -123,14 +126,7 @@ impl From<SubagentRecord> for SubagentResponse {
 }
 
 impl SessionResponse {
-    fn with_subagent(mut self, subagent: Option<SubagentRecord>) -> Self {
-        self.subagent = subagent.map(SubagentResponse::from);
-        self
-    }
-}
-
-impl From<SessionRecord> for SessionResponse {
-    fn from(record: SessionRecord) -> Self {
+    fn new(record: SessionRecord, blank: bool) -> Self {
         Self {
             id: record.id,
             target_id: record.target_id,
@@ -146,16 +142,32 @@ impl From<SessionRecord> for SessionResponse {
             event_seq: record.event_seq,
             ignored: Vec::new(),
             subagent: None,
+            blank,
         }
     }
-}
 
-impl From<crate::runtime::agent::supervisor::SessionAttachOutcome> for SessionResponse {
-    fn from(outcome: crate::runtime::agent::supervisor::SessionAttachOutcome) -> Self {
-        let mut response = Self::from(outcome.record);
+    fn attached(
+        outcome: crate::runtime::agent::supervisor::SessionAttachOutcome,
+        blank: bool,
+    ) -> Self {
+        let mut response = Self::new(outcome.record, blank);
         response.ignored = outcome.ignored;
         response
     }
+
+    fn with_subagent(mut self, subagent: Option<SubagentRecord>) -> Self {
+        self.subagent = subagent.map(SubagentResponse::from);
+        self
+    }
+}
+
+/// Whether one session is blank, for the routes that return a single session row.
+async fn session_is_blank(state: &AppState, session_id: &str) -> Result<bool> {
+    let session_id = session_id.to_owned();
+    state
+        .state
+        .read(move |store| store.is_session_blank(&session_id))
+        .await
 }
 
 /// Wire shape of one agent-advertised slash command (compact projection of

@@ -66,6 +66,8 @@ pub const PROMPT_SETTLED_EVENT_MESSAGE: &str = "prompt settled";
 pub const EVENT_KIND_MCP_SESSION_SKIPPED: &str = "mcp.session_skipped";
 /// A configured mode or model was ignored because the agent lacks the capability.
 pub const EVENT_KIND_SESSION_CAPABILITY_IGNORED: &str = "session.capability_ignored";
+/// The runtime created the session through ACP `session/new`; written only by that path.
+pub const EVENT_KIND_SESSION_CREATED: &str = "session.created";
 /// The session was demoted from `active` to `available`; payload names the reason.
 pub const EVENT_KIND_SESSION_AVAILABLE: &str = "session.available";
 /// The agent honored a `session/cancel`; the turn it interrupted ends here.

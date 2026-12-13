@@ -36,7 +36,8 @@ pub(crate) async fn sessions_create_handler(
         )
         .await?;
     persist_mcp_attached(&state, &mut outcome).await;
-    Ok(ApiSuccess::new(SessionResponse::from(outcome)))
+    // A session/new session has no prompt yet.
+    Ok(ApiSuccess::new(SessionResponse::attached(outcome, true)))
 }
 
 pub(crate) async fn sessions_get_handler(
@@ -44,9 +45,15 @@ pub(crate) async fn sessions_get_handler(
     Path(id): Path<String>,
     Query(params): Query<SessionsTargetParams>,
 ) -> std::result::Result<ApiSuccess<SessionResponse>, StackError> {
-    let (record, subagent) = state
+    let (record, subagent, blank) = state
         .state
-        .read(move |store| Ok((store.require_live_session(&id)?, store.get_subagent(&id)?)))
+        .read(move |store| {
+            Ok((
+                store.require_live_session(&id)?,
+                store.get_subagent(&id)?,
+                store.is_session_blank(&id)?,
+            ))
+        })
         .await?;
     if let Some(asserted) = params.target_id.as_deref()
         && asserted != record.target_id
@@ -60,7 +67,7 @@ pub(crate) async fn sessions_get_handler(
         });
     }
     Ok(ApiSuccess::new(
-        SessionResponse::from(record).with_subagent(subagent),
+        SessionResponse::new(record, blank).with_subagent(subagent),
     ))
 }
 
@@ -98,7 +105,8 @@ pub(crate) async fn sessions_load_handler(
         )
         .await?;
     persist_mcp_attached(&state, &mut outcome).await;
-    Ok(ApiSuccess::new(SessionResponse::from(outcome)))
+    let blank = session_is_blank(&state, &id).await?;
+    Ok(ApiSuccess::new(SessionResponse::attached(outcome, blank)))
 }
 
 pub(crate) async fn sessions_resume_handler(
@@ -125,7 +133,8 @@ pub(crate) async fn sessions_resume_handler(
         )
         .await?;
     persist_mcp_attached(&state, &mut outcome).await;
-    Ok(ApiSuccess::new(SessionResponse::from(outcome)))
+    let blank = session_is_blank(&state, &id).await?;
+    Ok(ApiSuccess::new(SessionResponse::attached(outcome, blank)))
 }
 
 #[derive(Deserialize, Default, schemars::JsonSchema)]
@@ -163,7 +172,8 @@ pub(crate) async fn sessions_fork_handler(
         )
         .await?;
     persist_mcp_attached(&state, &mut outcome).await;
-    Ok(ApiSuccess::new(SessionResponse::from(outcome)))
+    // A fork holds its parent's history.
+    Ok(ApiSuccess::new(SessionResponse::attached(outcome, false)))
 }
 
 /// Record the attached MCP servers, then refresh the outcome's session row so

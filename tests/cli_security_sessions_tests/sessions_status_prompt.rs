@@ -1,3 +1,4 @@
+use predicates::prelude::PredicateBooleanExt as _;
 use serde_json::Value;
 
 use crate::common::cli::*;
@@ -34,11 +35,12 @@ async fn sessions_new_list_prompt_close_round_trip() {
         .trim()
         .to_owned();
 
+    // The list leaves the session out until its first prompt.
     acps_command(home.path())
         .args(["sessions", "list", "--range", "all"])
         .assert()
         .success()
-        .stdout(predicates::str::contains(session_id.as_str()));
+        .stdout(predicates::str::contains(session_id.as_str()).not());
 
     acps_command(home.path())
         .args([
@@ -80,6 +82,12 @@ async fn sessions_new_list_prompt_close_round_trip() {
         .success()
         .stdout(predicates::str::contains("prompt: completed"))
         .stdout(predicates::str::contains("stop_reason: end_turn"));
+
+    acps_command(home.path())
+        .args(["sessions", "list", "--range", "all"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(session_id.as_str()));
 
     acps_command(home.path())
         .args([
@@ -161,6 +169,7 @@ async fn sessions_common_commands_format_json() {
         .clone();
     let new_body: Value = serde_json::from_slice(&new_output).expect("new json parses");
     let session_id = new_body["id"].as_str().expect("session id").to_owned();
+    assert_eq!(new_body["blank"], true, "{new_body}");
 
     let list_output = acps_command(home.path())
         .args(["sessions", "list", "--range", "all", "--format", "json"])
@@ -172,7 +181,7 @@ async fn sessions_common_commands_format_json() {
     let list_body: Value = serde_json::from_slice(&list_output).expect("list json parses");
     assert_eq!(list_body["truncated"], false);
     assert!(
-        list_body["sessions"]
+        !list_body["sessions"]
             .as_array()
             .expect("sessions array")
             .iter()

@@ -168,6 +168,8 @@ pub struct SessionFilter<'a> {
     pub status: Option<&'a str>,
     pub target_id: Option<&'a str>,
     pub tree: SessionTree<'a>,
+    /// Leave out blank sessions (see `StateStore::blank_session_ids`).
+    pub exclude_blank: bool,
     pub order: LogOrder,
 }
 

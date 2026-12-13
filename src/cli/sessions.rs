@@ -484,9 +484,12 @@ fn sessions_list_path(args: &SessionsListArgs, query_limit: u32) -> Result<Strin
         query.push_str("&target=");
         query.push_str(&encode_query_value(target));
     }
-    if let Some(parent) = args.parent.as_deref() {
-        query.push_str("&parent_session_id=");
-        query.push_str(&encode_query_value(parent));
+    match args.parent.as_deref() {
+        Some(parent) => {
+            query.push_str("&parent_session_id=");
+            query.push_str(&encode_query_value(parent));
+        }
+        None => query.push_str("&exclude_blank=true"),
     }
     // An operator listing wants the agent's sessions now, not as of the last background sync.
     query.push_str("&sync=true");
@@ -854,7 +857,7 @@ mod tests {
     }
 
     #[test]
-    fn list_path_defaults_to_month_range() {
+    fn list_path_defaults_to_month_range_without_blank_sessions() {
         let path = sessions_list_path(
             &SessionsListArgs {
                 limit: 50,
@@ -868,7 +871,10 @@ mod tests {
         )
         .expect("list path");
 
-        assert_eq!(path, "/v1/sessions?limit=51&range=month&sync=true");
+        assert_eq!(
+            path,
+            "/v1/sessions?limit=51&range=month&exclude_blank=true&sync=true"
+        );
     }
 
     #[test]
@@ -909,7 +915,7 @@ mod tests {
 
         assert_eq!(
             path,
-            "/v1/sessions?limit=51&range=month&target=codex&sync=true"
+            "/v1/sessions?limit=51&range=month&target=codex&exclude_blank=true&sync=true"
         );
     }
 
