@@ -294,6 +294,8 @@ The child receives:
     - `session.update` rows carrying a `subagent_update`, and `session.subagent_announced`, describe the parent's own subagents; the fork starts with none.
 - Prompts: a copy of each held prompt row, with the parent's message id, `agent_message_id` anchor, status, and timestamps. On an adapter declaring `fork_keeps_cursors`, the copies keep the parent's `cursor_id` and acknowledgement, so a breakpoint fork of the child at an inherited message id names the parent's cursor. On any other adapter the `cursor_id` stays with the parent, because a cursor belongs to the agent session that announced it: the copies keep their acknowledgement on an adapter with a fork-point dialect, which then names the point, and are unacknowledged otherwise. Copies take fresh prompt ids minted in the parent's submission order, so they sort before every prompt later sent to the child.
 
+The child's stored config-option snapshot is the list the agent advertised on its `session/fork` response, written with the child row as a create writes the list from `session/new`. When the response carries no list or an empty one, the child takes a copy of the parent's stored snapshot.
+
 Copies are verbatim in every column but the row id, `session_id`, an event's `seq`, and a prompt's `cursor_id` and acknowledgement as described above:
 
 - A carried payload still names the agent session and the prompt row that recorded it, in `sessionId`, `_meta.acpStack.promptId`, and `prompt_id`. The turn's message id is the identity the child's prompt row shares with its carried chunks.

@@ -412,7 +412,13 @@ pub(crate) async fn handle_fork_session(
         cwd,
     });
     state.opened_sessions.insert(session_id.clone());
-    responder.respond(ForkSessionResponse::new(session_id.clone()))?;
+    let config_options = if state.args.fork_omits_config_options {
+        None
+    } else {
+        state.config_options(&session_id)
+    };
+    responder
+        .respond(ForkSessionResponse::new(session_id.clone()).config_options(config_options))?;
     if state.args.emit_update_after_answer {
         send_after_answer_update(&connection, &session_id, "session/fork")?;
     }

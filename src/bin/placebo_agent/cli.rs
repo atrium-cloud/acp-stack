@@ -114,6 +114,10 @@ pub(crate) struct AcpArgs {
     /// adapter that no longer holds the cursor does.
     #[arg(long)]
     pub(crate) reject_fork_cursors: bool,
+    /// Answer every `session/fork` without config options, the way an adapter that
+    /// advertises them only on `session/new` does.
+    #[arg(long)]
+    pub(crate) fork_omits_config_options: bool,
     /// Append the fork point keys of each `session/fork` request to this file as one JSON
     /// line.
     #[arg(long)]

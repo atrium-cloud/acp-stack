@@ -899,6 +899,83 @@ async fn fork_session_records_parent_lineage() {
     assert!(metadata["fork"]["message_id"].is_null());
 }
 
+#[tokio::test]
+async fn a_fork_answers_the_config_options_its_agent_advertised() {
+    let harness = Harness::spawn_with(|config| {
+        config.agent.args.extend([
+            "--config-option-select".to_owned(),
+            "persona=default:default,researcher".to_owned(),
+        ]);
+    })
+    .await;
+    let session_id = create_session(&harness).await;
+    let child_id = fork_at(&harness, &session_id, None).await;
+
+    let body: Value = http()
+        .get(format!(
+            "{}/v1/sessions/{}/config-options",
+            harness.base_url, child_id
+        ))
+        .header("Authorization", session_bearer())
+        .send()
+        .await
+        .expect("get config options")
+        .json()
+        .await
+        .expect("json");
+    let options = body["data"]["config_options"]
+        .as_array()
+        .expect("options array");
+    assert_eq!(options.len(), 1, "{body}");
+    assert_eq!(options[0]["id"], "persona");
+    assert_eq!(options[0]["current_value"], "default");
+    assert!(body["data"]["updated_at"].is_string(), "{body}");
+}
+
+#[tokio::test]
+async fn a_fork_whose_agent_advertises_no_config_options_keeps_its_parents() {
+    let harness = Harness::spawn_with(|config| {
+        config.agent.args.extend([
+            "--config-option-select".to_owned(),
+            "persona=default:default,researcher".to_owned(),
+            "--fork-omits-config-options".to_owned(),
+        ]);
+    })
+    .await;
+    let session_id = create_session(&harness).await;
+    let set = http()
+        .post(format!(
+            "{}/v1/sessions/{}/config-options",
+            harness.base_url, session_id
+        ))
+        .header("Authorization", session_bearer())
+        .json(&json!({ "config_id": "persona", "value": "researcher" }))
+        .send()
+        .await
+        .expect("set config option");
+    assert_eq!(set.status(), StatusCode::OK);
+    let child_id = fork_at(&harness, &session_id, None).await;
+
+    let body: Value = http()
+        .get(format!(
+            "{}/v1/sessions/{}/config-options",
+            harness.base_url, child_id
+        ))
+        .header("Authorization", session_bearer())
+        .send()
+        .await
+        .expect("get config options")
+        .json()
+        .await
+        .expect("json");
+    let options = body["data"]["config_options"]
+        .as_array()
+        .expect("options array");
+    assert_eq!(options.len(), 1, "{body}");
+    assert_eq!(options[0]["id"], "persona");
+    assert_eq!(options[0]["current_value"], "researcher", "{body}");
+}
+
 /// `session.update` rows the placebo leaves per turn: the user chunk and its
 /// two agent chunks.
 const PLACEBO_CONVERSATION_ROWS_PER_TURN: usize = 3;

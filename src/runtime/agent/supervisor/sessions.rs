@@ -258,28 +258,7 @@ impl AgentSupervisor {
                 {
                     tracing::warn!(%error, session = %inserted.id, "capability ignored event write failed");
                 }
-                let mut snapshot =
-                    crate::runtime::agent::config_options::project_config_options(&advertised);
-                if snapshot.len() > crate::state::MAX_SESSION_CONFIG_OPTIONS {
-                    tracing::warn!(
-                        session = %inserted.id,
-                        advertised = advertised.len(),
-                        stored = crate::state::MAX_SESSION_CONFIG_OPTIONS,
-                        "agent advertised more config options than the stored cap; list truncated"
-                    );
-                    snapshot.truncate(crate::state::MAX_SESSION_CONFIG_OPTIONS);
-                }
-                match serde_json::to_value(&snapshot) {
-                    Ok(value) => {
-                        if let Err(error) = store.replace_session_config_options(&inserted.id, value)
-                        {
-                            tracing::warn!(%error, session = %inserted.id, "config-option snapshot write failed");
-                        }
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, session = %inserted.id, "config-option snapshot serialize failed");
-                    }
-                }
+                store_advertised_config_options(store, &inserted.id, &advertised);
                 // Re-read so the response carries the change and event positions the
                 // writes above advanced.
                 store
@@ -579,6 +558,7 @@ impl AgentSupervisor {
         )
         .await?;
         let child_agent_session_id = response.session_id.0.to_string();
+        let advertised = response.config_options.unwrap_or_default();
         let child_session_id = next_session_id();
         let metadata_json = json!({
             "fork": {
@@ -647,6 +627,11 @@ impl AgentSupervisor {
                 }
                 if let Err(error) = append_mcp_skipped_event(store, &inserted.id, &skipped) {
                     tracing::warn!(%error, session = %inserted.id, "mcp skipped event write failed");
+                }
+                if advertised.is_empty() {
+                    inherit_config_option_snapshot(store, &parent_session_id, &inserted.id);
+                } else {
+                    store_advertised_config_options(store, &inserted.id, &advertised);
                 }
                 store
                     .get_session(&inserted.id)?
@@ -944,6 +929,66 @@ impl AgentSupervisor {
             })
             .await?;
         Ok(snapshot.unwrap_or_default())
+    }
+}
+
+/// Store the config options the agent advertised for a session it just opened, as the snapshot
+/// `GET /v1/sessions/{id}/config-options` answers from. The session row already stands, so a
+/// failed write is logged.
+fn store_advertised_config_options(
+    store: &StateStore,
+    session_id: &str,
+    advertised: &[SessionConfigOption],
+) {
+    let mut snapshot = crate::runtime::agent::config_options::project_config_options(advertised);
+    if snapshot.len() > crate::state::MAX_SESSION_CONFIG_OPTIONS {
+        tracing::warn!(
+            session = %session_id,
+            advertised = advertised.len(),
+            stored = crate::state::MAX_SESSION_CONFIG_OPTIONS,
+            "agent advertised more config options than the stored cap; list truncated"
+        );
+        snapshot.truncate(crate::state::MAX_SESSION_CONFIG_OPTIONS);
+    }
+    match serde_json::to_value(&snapshot) {
+        Ok(value) => {
+            if let Err(error) = store.replace_session_config_options(session_id, value) {
+                tracing::warn!(%error, session = %session_id, "config-option snapshot write failed");
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, session = %session_id, "config-option snapshot serialize failed");
+        }
+    }
+}
+
+/// Give a fork child its parent's stored config-option snapshot, for an adapter that answers
+/// `session/fork` without the list. The child row already stands, so a failure is logged.
+fn inherit_config_option_snapshot(
+    store: &StateStore,
+    parent_session_id: &str,
+    child_session_id: &str,
+) {
+    let parent = match store.get_session(parent_session_id) {
+        Ok(Some(parent)) => parent,
+        Ok(None) => return,
+        Err(error) => {
+            tracing::warn!(%error, session = %child_session_id, "fork parent read for its config-option snapshot failed");
+            return;
+        }
+    };
+    let metadata: Value = match serde_json::from_str(&parent.metadata_json) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            tracing::warn!(%error, session = %parent_session_id, "fork parent metadata is not JSON; config-option snapshot not inherited");
+            return;
+        }
+    };
+    let Some(inherited) = metadata.get(crate::state::SESSION_METADATA_CONFIG_OPTIONS) else {
+        return;
+    };
+    if let Err(error) = store.replace_session_config_options(child_session_id, inherited.clone()) {
+        tracing::warn!(%error, session = %child_session_id, "inherited config-option snapshot write failed");
     }
 }
 
