@@ -299,7 +299,7 @@ impl AcpBridge {
         cwd: PathBuf,
         mcp_servers: Vec<McpServer>,
         fork_point: Option<ForkPoint>,
-        instructions: Option<&str>,
+        extensions: ForkExtensions<'_>,
     ) -> Result<(ForkSessionResponse, PendingSessionUpdates)> {
         if !self.capabilities.supports_fork_session() {
             return Err(StackError::AgentUnsupportedCapability {
@@ -319,7 +319,7 @@ impl AcpBridge {
             }
             None => None,
         };
-        if let Some(meta) = fork_request_meta(air_message_id, instructions) {
+        if let Some(meta) = fork_request_meta(air_message_id, extensions) {
             request = request.meta(meta);
         }
         let (response, pending) = self

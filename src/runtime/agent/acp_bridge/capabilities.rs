@@ -128,6 +128,9 @@ const LAUNCH_ENV_KEY: &str = "launchEnv";
 /// `capabilities._meta.acpStack.forkInstructions`: the adapter reads instructions from a
 /// `session/fork` request's `_meta.acpStack.forkInstructions`.
 const FORK_INSTRUCTIONS_KEY: &str = "forkInstructions";
+/// `capabilities._meta.acpStack.forkTrim`: the adapter trims the context of a forked session
+/// whose `session/fork` request carries `_meta.acpStack.forkTrim: true`.
+const FORK_TRIM_KEY: &str = "forkTrim";
 
 impl AgentCapabilitiesDto {
     /// Pair the advertisement with the installed harness/adapter versions from
@@ -201,6 +204,11 @@ impl AgentCapabilitiesDto {
     /// Whether the adapter takes instructions for a forked session in `session/fork` `_meta`.
     pub fn supports_fork_instructions(&self) -> bool {
         self.supports_acp_stack_extension(FORK_INSTRUCTIONS_KEY)
+    }
+
+    /// Whether the adapter trims a forked session's context when `session/fork` `_meta` asks.
+    pub fn supports_fork_trim(&self) -> bool {
+        self.supports_acp_stack_extension(FORK_TRIM_KEY)
     }
 
     fn supports_acp_stack_extension(&self, key: &str) -> bool {
@@ -728,21 +736,27 @@ mod tests {
     }
 
     #[test]
-    fn fork_instructions_are_supported_only_when_advertised_as_an_object() {
-        let advertised = |capabilities: Value| {
+    fn fork_extensions_are_supported_only_when_advertised_as_an_object() {
+        type Supports = fn(&AgentCapabilitiesDto) -> bool;
+        let lookups: [(&str, Supports); 2] = [
+            (
+                FORK_INSTRUCTIONS_KEY,
+                AgentCapabilitiesDto::supports_fork_instructions,
+            ),
+            (FORK_TRIM_KEY, AgentCapabilitiesDto::supports_fork_trim),
+        ];
+        let advertising = |key: &str, value: Value| {
+            let mut acp_stack = serde_json::Map::new();
+            acp_stack.insert(key.to_owned(), value);
             let mut snapshot = capabilities_with(json!({}));
-            snapshot.capabilities = capabilities;
-            snapshot.supports_fork_instructions()
+            snapshot.capabilities = json!({ "_meta": { "acpStack": acp_stack } });
+            snapshot
         };
-        assert!(advertised(
-            json!({ "_meta": { "acpStack": { "forkInstructions": {} } } })
-        ));
-        assert!(!advertised(
-            json!({ "_meta": { "acpStack": { "forkInstructions": true } } })
-        ));
-        assert!(!advertised(
-            json!({ "_meta": { "acpStack": { "launchEnv": {} } } })
-        ));
+        for (key, supports) in lookups {
+            assert!(supports(&advertising(key, json!({}))), "{key}");
+            assert!(!supports(&advertising(key, json!(true))), "{key}");
+            assert!(!supports(&advertising(LAUNCH_ENV_KEY, json!({}))), "{key}");
+        }
     }
 
     #[test]

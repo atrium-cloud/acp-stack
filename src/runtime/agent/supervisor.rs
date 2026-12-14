@@ -38,8 +38,19 @@ const PROMPT_CANCEL_SETTLE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// session still stays out of later listings.
 const PENDING_SESSION_DELETE_MAX_ATTEMPTS: u32 = 3;
 
-/// The advertisement a `session.fork.instructions_skipped` event names as missing.
-const FORK_INSTRUCTIONS_CAPABILITY: &str = "_meta.acpStack.forkInstructions";
+/// Fork `instructions` the agent does not advertise taking.
+const FORK_INSTRUCTIONS_SKIP: ForkExtensionSkip = ForkExtensionSkip {
+    kind: EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED,
+    message: "fork instructions skipped for session",
+    capability: "_meta.acpStack.forkInstructions",
+};
+
+/// A fork `trim` the agent does not advertise performing.
+const FORK_TRIM_SKIP: ForkExtensionSkip = ForkExtensionSkip {
+    kind: EVENT_KIND_SESSION_FORK_TRIM_SKIPPED,
+    message: "fork trim skipped for session",
+    capability: "_meta.acpStack.forkTrim",
+};
 
 /// Decision reason recorded on permission requests settled by a session cancel.
 const CANCELLED_SESSION_PERMISSION_REASON: &str = "session-cancelled";
@@ -83,7 +94,7 @@ use crate::error::{Result, StackError};
 use crate::events::EventHub;
 use crate::runtime::agent::acp_bridge::{
     AcpBridge, AcpBridgeExit, AcpBridgeExitReason, AgentCapabilitiesDto,
-    AgentSessionConfigCategory, AgentSessionModeSelection, ForkPoint,
+    AgentSessionConfigCategory, AgentSessionModeSelection, ForkExtensions, ForkPoint,
     IGNORED_FEATURE_AGENT_CONFIG_OPTION, IGNORED_FEATURE_AGENT_EFFORT, IGNORED_FEATURE_AGENT_MODE,
     IGNORED_FEATURE_AGENT_MODEL, IgnoredFeature, LAUNCH_ENV_METHOD, LaunchEnvRequest,
     PartitionedMcpServers, SessionEventSink, SkippedMcpServer, StateStoreSessionSink,
@@ -104,11 +115,12 @@ use crate::state::{
     EVENT_KIND_PROMPT_SETTLED, EVENT_KIND_PROMPT_STALL_RESOLVED, EVENT_KIND_PROMPT_USAGE_REPORTED,
     EVENT_KIND_SESSION_AVAILABLE, EVENT_KIND_SESSION_CANCEL_REQUESTED,
     EVENT_KIND_SESSION_CAPABILITY_IGNORED, EVENT_KIND_SESSION_CREATED,
-    EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED, EVENT_KIND_SESSION_UPDATE, EVENT_SOURCE_ACP,
-    EVENT_SOURCE_SYSTEM, FailureClass, ListedSessionRecord, NewPromptRecord, NewSessionRecord,
-    PROMPT_SETTLED_EVENT_MESSAGE, PromptRecord, PromptSettle, PromptSettlement, PromptStatus,
-    SESSION_STATUS_ACTIVE, SESSION_STATUS_CLOSED, SessionRecord, StateHandle, StateStore,
-    next_prompt_id, next_prompt_message_id, next_session_id, prompt_outcome_payload,
+    EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED, EVENT_KIND_SESSION_FORK_TRIM_SKIPPED,
+    EVENT_KIND_SESSION_UPDATE, EVENT_SOURCE_ACP, EVENT_SOURCE_SYSTEM, FailureClass,
+    ListedSessionRecord, NewPromptRecord, NewSessionRecord, PROMPT_SETTLED_EVENT_MESSAGE,
+    PromptRecord, PromptSettle, PromptSettlement, PromptStatus, SESSION_STATUS_ACTIVE,
+    SESSION_STATUS_CLOSED, SessionRecord, StateHandle, StateStore, next_prompt_id,
+    next_prompt_message_id, next_session_id, prompt_outcome_payload,
 };
 
 use self::bridge::*;
@@ -284,25 +296,33 @@ fn append_mcp_skipped_event(
     Ok(())
 }
 
-/// Record that a fork child was opened without the instructions its request carried,
-/// because the agent does not advertise taking them. The text itself is never recorded.
-fn append_fork_instructions_skipped_event(store: &StateStore, session_id: &str) -> Result<()> {
+/// A fork extension a child was opened without: the `warn` row it records and the
+/// advertisement it names as missing.
+struct ForkExtensionSkip {
+    kind: &'static str,
+    message: &'static str,
+    capability: &'static str,
+}
+
+/// Record that a fork child was opened without an extension its request carried, because
+/// the agent does not advertise it. The payload names the capability, never the request's values.
+fn append_fork_extension_skipped_event(
+    store: &StateStore,
+    session_id: &str,
+    skip: &ForkExtensionSkip,
+) -> Result<()> {
     tracing::warn!(
         session_id,
-        "fork instructions skipped: the agent does not advertise _meta.acpStack.forkInstructions"
+        capability = skip.capability,
+        "{}: the agent does not advertise the capability",
+        skip.message
     );
     let payload = json!({
         "session_id": session_id,
-        "capability": FORK_INSTRUCTIONS_CAPABILITY,
+        "capability": skip.capability,
     })
     .to_string();
-    store.append_session_event(
-        session_id,
-        "warn",
-        EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED,
-        "fork instructions skipped for session",
-        &payload,
-    )?;
+    store.append_session_event(session_id, "warn", skip.kind, skip.message, &payload)?;
     Ok(())
 }
 
@@ -1040,7 +1060,7 @@ mod tests {
     }
 
     #[test]
-    fn skipped_fork_instructions_name_the_missing_capability() {
+    fn skipped_fork_extensions_name_the_missing_capability() {
         let tempdir = tempfile::tempdir().expect("tempdir");
         let store = StateStore::open(tempdir.path().join("state.sqlite")).expect("state open");
         store.migrate().expect("migrate");
@@ -1054,22 +1074,23 @@ mod tests {
             })
             .expect("session inserted");
 
-        append_fork_instructions_skipped_event(&store, "sess_side").expect("skip recorded");
-
-        let events = store
-            .query_events(crate::state::LogFilter {
-                kind: Some(EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED),
-                ..crate::state::LogFilter::with_limit(10)
-            })
-            .expect("query events");
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].level, "warn");
-        let payload: serde_json::Value =
-            serde_json::from_str(&events[0].payload_json).expect("payload is json");
-        assert_eq!(
-            payload,
-            json!({ "session_id": "sess_side", "capability": FORK_INSTRUCTIONS_CAPABILITY })
-        );
+        for skip in [FORK_INSTRUCTIONS_SKIP, FORK_TRIM_SKIP] {
+            append_fork_extension_skipped_event(&store, "sess_side", &skip).expect("skip recorded");
+            let events = store
+                .query_events(crate::state::LogFilter {
+                    kind: Some(skip.kind),
+                    ..crate::state::LogFilter::with_limit(10)
+                })
+                .expect("query events");
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].level, "warn");
+            let payload: serde_json::Value =
+                serde_json::from_str(&events[0].payload_json).expect("payload is json");
+            assert_eq!(
+                payload,
+                json!({ "session_id": "sess_side", "capability": skip.capability })
+            );
+        }
     }
 
     fn skipped_events(store: &StateStore) -> Vec<crate::state::Event> {

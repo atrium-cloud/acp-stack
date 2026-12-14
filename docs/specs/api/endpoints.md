@@ -854,12 +854,15 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
 ### `POST /v1/sessions/{id}/fork`
 
 - Tier: `session`
-- Request: optional `cwd`, `target_id` (alias `target`), `{ "message_id": "<prompt message id>" }`, and `{ "instructions": "<text>" }`.
+- Request: optional `cwd`, `target_id` (alias `target`), `{ "message_id": "<prompt message id>" }`, `{ "instructions": "<text>" }`, and `{ "trim": true }` (default `false`).
 - Response: standard envelope.
 - Errors: `501 agent.unsupported_capability` reports unsupported fork capabilities. `400 request.invalid_param` is returned when the fork point cannot be resolved for the running agent, and for `instructions` that are blank or over 8 KiB after trimming.
 - Instructions: the trimmed text reaches the adapter as `_meta.acpStack.forkInstructions` on `session/fork` when it advertises that capability (see [Fork Instructions](../acp/acp-bridge.md#fork-instructions)). The child's prompt rows and conversation stay exactly what the fork holds.
     - The child's `metadata_json.fork.instructions_delivered` is `true` when the adapter received them and `false` when it does not advertise the capability. A fork without `instructions` carries no such key.
     - An undelivered fork still succeeds, and the child records a `session.fork.instructions_skipped` event.
+- Trim: `trim: true` reaches the adapter as `_meta.acpStack.forkTrim: true` on `session/fork` when it advertises that capability (see [Fork Trim](../acp/acp-bridge.md#fork-trim)). It trims only the context the adapter gives its agent: the child's prompt rows, events and `inherited_event_seq` are those of a plain fork.
+    - The child's `metadata_json.fork.trimmed` is `true` when the adapter received the trim and `false` when it does not advertise the capability. A fork without `trim: true` carries no such key.
+    - An undelivered trim still forks, untrimmed, and the child records a `session.fork.trim_skipped` event.
 - Notes: forks a session through ACP. Without `message_id` the fork carries the parent's settled history: the turns settled when the fork is dispatched. A turn still in flight at that moment, and one submitted while the fork request is outstanding, stay with the parent.
 - Breakpoint semantics: a fork with `message_id` ends just before the named prompt. The named prompt, its turn, and everything after it stay out of the fork, which leaves the fork ready to receive an edited version of that prompt. acp-stack requires this cut of every adapter it forks at a message id.
 - Child history: the child's durable record opens with the part of the parent's conversation the fork holds, written with the child row in one transaction.

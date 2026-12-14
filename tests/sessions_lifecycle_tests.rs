@@ -898,6 +898,93 @@ async fn fork_session_records_parent_lineage() {
     assert_eq!(metadata["fork"]["strategy"], "acp_native");
     assert!(metadata["fork"]["message_id"].is_null());
     assert!(metadata["fork"].get("instructions_delivered").is_none());
+    assert!(metadata["fork"].get("trimmed").is_none());
+}
+
+/// Forks `session_id` with `body`, answering the child's id and parsed metadata.
+async fn fork_with(harness: &Harness, session_id: &str, body: Value) -> (String, Value) {
+    let response = http()
+        .post(format!(
+            "{}/v1/sessions/{}/fork",
+            harness.base_url, session_id
+        ))
+        .header("Authorization", session_bearer())
+        .json(&body)
+        .send()
+        .await
+        .expect("fork");
+    assert_eq!(response.status(), StatusCode::OK);
+    let forked: Value = response.json().await.expect("fork json");
+    let metadata =
+        serde_json::from_str(forked["data"]["metadata_json"].as_str().expect("metadata"))
+            .expect("metadata json");
+    let child_id = forked["data"]["id"].as_str().expect("child id").to_owned();
+    (child_id, metadata)
+}
+
+#[tokio::test]
+async fn a_fork_trim_an_agent_does_not_advertise_is_skipped_without_failing_the_fork() {
+    let harness = Harness::spawn().await;
+    let session_id = create_session(&harness).await;
+
+    let (child_id, metadata) = fork_with(&harness, &session_id, json!({ "trim": true })).await;
+
+    assert_eq!(metadata["fork"]["trimmed"], false);
+    let skipped = event_payloads(&harness, &child_id, "session.fork.trim_skipped").await;
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(skipped[0]["capability"], "_meta.acpStack.forkTrim");
+}
+
+/// A trim changes only the context the adapter gives its agent, so a trimmed child's
+/// durable record is the one a plain fork of the same parent gets.
+#[tokio::test]
+async fn a_trimmed_fork_inherits_the_record_a_plain_fork_does() {
+    let record = tempfile::tempdir().expect("record dir");
+    let record_path = record.path().join("forks.jsonl");
+    let harness = Harness::spawn_with(|config| {
+        config.agent.args.extend([
+            "--cap-fork-trim".to_owned(),
+            "--fork-record".to_owned(),
+            record_path.display().to_string(),
+        ]);
+    })
+    .await;
+    let session_id = create_session(&harness).await;
+    submit_and_settle_ids(&harness, &session_id, "first turn").await;
+    submit_and_settle_ids(&harness, &session_id, "second turn").await;
+    log_after_turns(&harness, &session_id, 2).await;
+
+    let (plain_id, plain) = fork_with(&harness, &session_id, json!({})).await;
+    let (trimmed_id, trimmed) = fork_with(&harness, &session_id, json!({ "trim": true })).await;
+
+    assert_eq!(
+        recorded_forks(&record_path),
+        [
+            fork_keys(None, None),
+            json!({ "cursorId": null, "airMessageId": null, "acpStack": { "forkTrim": true } }),
+        ]
+    );
+    assert!(plain["fork"].get("trimmed").is_none());
+    assert_eq!(trimmed["fork"]["trimmed"], true);
+    assert_eq!(
+        trimmed["fork"]["inherited_event_seq"],
+        plain["fork"]["inherited_event_seq"]
+    );
+    let plain_rows = inherited_rows(&session_events(&harness, &plain_id).await);
+    assert!(!plain_rows.is_empty());
+    assert_eq!(
+        inherited_rows(&session_events(&harness, &trimmed_id).await),
+        plain_rows
+    );
+    assert_eq!(
+        common::sessions::prompt_count_for_session(&harness, &trimmed_id).await,
+        common::sessions::prompt_count_for_session(&harness, &plain_id).await
+    );
+    assert!(
+        event_payloads(&harness, &trimmed_id, "session.fork.trim_skipped")
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]

@@ -49,6 +49,8 @@ const PROMPT_ID_META_KEY: &str = "promptId";
 const PROMPT_CURSOR_ID_META_KEY: &str = "promptCursorId";
 /// `_meta.acpStack` key on a `session/fork` request carrying instructions for the forked session.
 const FORK_INSTRUCTIONS_META_KEY: &str = "forkInstructions";
+/// `_meta.acpStack` key on a `session/fork` request asking the adapter to trim the forked context.
+const FORK_TRIM_META_KEY: &str = "forkTrim";
 
 /// `_meta` namespace of the JetBrains AIR fork extension, the fork-point key the
 /// vendor adapters (`claude-agent-acp`, `codex-acp`) read. `jetbrains` owns the
@@ -514,16 +516,33 @@ pub fn air_fork_point_meta(message_id: &str) -> Meta {
     meta
 }
 
+/// The acp-stack extensions a `session/fork` request carries in `_meta.acpStack`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ForkExtensions<'a> {
+    /// Instructions for the forked session.
+    pub instructions: Option<&'a str>,
+    /// Whether the adapter trims the forked context its agent receives.
+    pub trim: bool,
+}
+
 /// The whole `_meta` of a `session/fork` request: the AIR fork point and the
-/// instructions for the forked session side by side, `None` when it carries neither.
-pub fn fork_request_meta(air_message_id: Option<&str>, instructions: Option<&str>) -> Option<Meta> {
+/// acp-stack extensions side by side, `None` when it carries neither.
+pub fn fork_request_meta(
+    air_message_id: Option<&str>,
+    extensions: ForkExtensions<'_>,
+) -> Option<Meta> {
     let mut meta = air_message_id.map(air_fork_point_meta).unwrap_or_default();
-    if let Some(instructions) = instructions {
-        let mut acp_stack = serde_json::Map::new();
+    let mut acp_stack = serde_json::Map::new();
+    if let Some(instructions) = extensions.instructions {
         acp_stack.insert(
             FORK_INSTRUCTIONS_META_KEY.to_owned(),
             serde_json::Value::String(instructions.to_owned()),
         );
+    }
+    if extensions.trim {
+        acp_stack.insert(FORK_TRIM_META_KEY.to_owned(), serde_json::Value::Bool(true));
+    }
+    if !acp_stack.is_empty() {
         meta.insert(
             ACP_STACK_META_KEY.to_owned(),
             serde_json::Value::Object(acp_stack),

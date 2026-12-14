@@ -152,6 +152,10 @@ pub(crate) struct SessionsForkBody {
     /// `_meta.acpStack.forkInstructions`, outside the child's prompts and events.
     #[serde(default)]
     instructions: Option<String>,
+    /// Trim the context the forked session's agent receives, through an adapter that
+    /// advertises `_meta.acpStack.forkTrim`. The child's prompts and events stay whole.
+    #[serde(default)]
+    trim: bool,
 }
 
 /// The trimmed fork instructions, refusing blank or oversized text.
@@ -201,6 +205,7 @@ pub(crate) async fn sessions_fork_handler(
             &state.config.workspace.root,
             payload.message_id,
             instructions,
+            payload.trim,
             &state.state,
         )
         .await?;

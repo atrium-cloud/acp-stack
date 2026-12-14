@@ -46,6 +46,14 @@ An adapter that takes instructions for a forked session advertises `agentCapabil
 - The adapter decides how its agent receives them. The text lives only in that request: the child's prompt rows, events, and logs hold what the fork holds.
 - An adapter without the capability is forked without them, and the child records `session.fork.instructions_skipped`.
 
+### Fork Trim (local extension)
+
+An adapter that trims a forked session's context advertises `agentCapabilities._meta.acpStack.forkTrim` as an object at `initialize`.
+
+- A `POST /v1/sessions/{id}/fork` carrying `trim: true` sends `_meta.acpStack.forkTrim: true` on `session/fork`, beside any `forkInstructions`, `_meta.jetbrains.air.fork` point and `cursorId`. The cursor's retry at the dialect's point carries it too.
+- The adapter decides what it trims from the context its agent receives. The child's prompt rows and events hold the whole conversation the fork holds.
+- An adapter without the capability is forked untrimmed, and the child records `session.fork.trim_skipped`.
+
 ### Client capabilities
 
 The initialize request advertises the client capabilities `acp-stack` implements. Each flag is advertised only when its agent-to-client handlers exist, so the wire contract claims only support the runtime serves.

@@ -42,12 +42,16 @@ pub(crate) async fn handle_initialize(
     if state.args.cap_mcp_http {
         capabilities = capabilities.mcp_capabilities(McpCapabilities::new().http(true));
     }
+    let mut acp_stack = serde_json::Map::new();
     if state.args.launch_env_record.is_some() {
+        acp_stack.insert("launchEnv".to_owned(), serde_json::json!({}));
+    }
+    if state.args.cap_fork_trim {
+        acp_stack.insert("forkTrim".to_owned(), serde_json::json!({}));
+    }
+    if !acp_stack.is_empty() {
         let mut meta = serde_json::Map::new();
-        meta.insert(
-            "acpStack".to_owned(),
-            serde_json::json!({ "launchEnv": {} }),
-        );
+        meta.insert("acpStack".to_owned(), serde_json::Value::Object(acp_stack));
         capabilities = capabilities.meta(meta);
     }
     responder.respond(
@@ -385,10 +389,13 @@ pub(crate) async fn handle_fork_session(
         .and_then(serde_json::Value::as_str);
     let mut state = state.lock().await;
     if let Some(path) = state.args.fork_record.as_ref() {
-        let line = serde_json::json!({
+        let mut line = serde_json::json!({
             "cursorId": cursor_id,
             "airMessageId": air_message_id,
         });
+        if let Some(acp_stack) = meta.as_ref().and_then(|meta| meta.get("acpStack")) {
+            line["acpStack"] = acp_stack.clone();
+        }
         append_json_line(path, &line).map_err(Error::into_internal_error)?;
     }
     // codex-acp refuses a request naming both fork points.

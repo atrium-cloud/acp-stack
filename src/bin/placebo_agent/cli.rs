@@ -85,6 +85,10 @@ pub(crate) struct AcpArgs {
     /// launch env without a restart behaves.
     #[arg(long)]
     pub(crate) launch_env_record: Option<PathBuf>,
+    /// Advertise `_meta.acpStack.forkTrim`, the way an adapter that trims a forked
+    /// session's context does.
+    #[arg(long)]
+    pub(crate) cap_fork_trim: bool,
     /// Require `_meta.jetbrains.air.fork` to name this id on `session/fork`,
     /// the way the vendor adapters read their fork point.
     #[arg(long)]
@@ -119,7 +123,7 @@ pub(crate) struct AcpArgs {
     #[arg(long)]
     pub(crate) fork_omits_config_options: bool,
     /// Append the fork point keys of each `session/fork` request to this file as one JSON
-    /// line.
+    /// line, with its `_meta.acpStack` when it carries one.
     #[arg(long)]
     pub(crate) fork_record: Option<PathBuf>,
     /// Attach this ACP `Usage` JSON to every `PromptResponse`, the way an

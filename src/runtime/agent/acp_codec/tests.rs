@@ -981,30 +981,50 @@ fn air_fork_point_meta_carries_the_versioned_jetbrains_key() {
     );
 }
 
+const FORK_INSTRUCTIONS: ForkExtensions<'static> = ForkExtensions {
+    instructions: Some("Keep to reading."),
+    trim: false,
+};
+
 #[test]
-fn fork_instructions_ride_beside_the_air_fork_point() {
-    let meta =
-        fork_request_meta(Some("msg_previous_turn"), Some("Keep to reading.")).expect("fork meta");
+fn fork_extensions_ride_beside_the_air_fork_point() {
+    let meta = fork_request_meta(
+        Some("msg_previous_turn"),
+        ForkExtensions {
+            trim: true,
+            ..FORK_INSTRUCTIONS
+        },
+    )
+    .expect("fork meta");
     assert_eq!(
         air_fork_point_message_id(Some(&meta)),
         Some("msg_previous_turn")
     );
     assert_eq!(
         serde_json::to_value(&meta).expect("meta json")["acpStack"],
-        serde_json::json!({ "forkInstructions": "Keep to reading." })
+        serde_json::json!({ "forkInstructions": "Keep to reading.", "forkTrim": true })
     );
 }
 
 #[test]
-fn fork_instructions_alone_make_the_whole_fork_meta() {
-    let meta = fork_request_meta(None, Some("Keep to reading.")).expect("fork meta");
+fn fork_extensions_alone_make_the_whole_fork_meta() {
+    let meta = fork_request_meta(None, FORK_INSTRUCTIONS).expect("fork meta");
     assert_eq!(
         serde_json::to_value(&meta).expect("meta json"),
         serde_json::json!({ "acpStack": { "forkInstructions": "Keep to reading." } })
     );
-    assert_eq!(fork_request_meta(None, None), None);
+    let trimmed = ForkExtensions {
+        trim: true,
+        ..ForkExtensions::default()
+    };
     assert_eq!(
-        fork_request_meta(Some("msg_previous_turn"), None),
+        serde_json::to_value(fork_request_meta(None, trimmed).expect("fork meta"))
+            .expect("meta json"),
+        serde_json::json!({ "acpStack": { "forkTrim": true } })
+    );
+    assert_eq!(fork_request_meta(None, ForkExtensions::default()), None);
+    assert_eq!(
+        fork_request_meta(Some("msg_previous_turn"), ForkExtensions::default()),
         Some(air_fork_point_meta("msg_previous_turn"))
     );
 }

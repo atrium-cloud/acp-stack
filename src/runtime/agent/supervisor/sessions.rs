@@ -500,8 +500,9 @@ impl AgentSupervisor {
     /// written here from the parent's: the turns the fork holds, cut at the
     /// same prompt the adapter cuts at (see `StateStore::insert_forked_session`).
     ///
-    /// `instructions` reach only an adapter that advertises taking them; elsewhere the
-    /// fork proceeds without them and the child records the skip.
+    /// `instructions` and `trim` reach only an adapter that advertises them; elsewhere the
+    /// fork proceeds without them and the child records the skip. A trim changes only the
+    /// context the adapter gives its agent, never the child's durable record.
     #[allow(clippy::too_many_arguments)]
     pub async fn fork_session(
         &self,
@@ -511,6 +512,7 @@ impl AgentSupervisor {
         workspace_root: &str,
         message_id: Option<String>,
         instructions: Option<String>,
+        trim: bool,
         state: &StateHandle,
     ) -> Result<SessionAttachOutcome> {
         let bridge = self.bridge().await?;
@@ -551,6 +553,11 @@ impl AgentSupervisor {
         let delivered_instructions =
             instructions.filter(|_| bridge.capabilities().supports_fork_instructions());
         let instructions_delivered = delivered_instructions.is_some();
+        let trim_delivered = trim && bridge.capabilities().supports_fork_trim();
+        let extensions = ForkExtensions {
+            instructions: delivered_instructions.as_deref(),
+            trim: trim_delivered,
+        };
         // The held turns have settled, so their trailing notifications are
         // already queued; they must be durable before the parent's log is
         // copied.
@@ -563,7 +570,7 @@ impl AgentSupervisor {
             accepted,
             fork_point,
             cursor_retry,
-            delivered_instructions.as_deref(),
+            extensions,
             state,
         )
         .await?;
@@ -579,6 +586,9 @@ impl AgentSupervisor {
         });
         if instructions_requested {
             fork_metadata["instructions_delivered"] = json!(instructions_delivered);
+        }
+        if trim {
+            fork_metadata["trimmed"] = json!(trim_delivered);
         }
         let metadata_json = json!({ "fork": fork_metadata }).to_string();
         let record = NewSessionRecord {
@@ -639,11 +649,17 @@ impl AgentSupervisor {
                 if let Err(error) = append_mcp_skipped_event(store, &inserted.id, &skipped) {
                     tracing::warn!(%error, session = %inserted.id, "mcp skipped event write failed");
                 }
-                if instructions_requested
-                    && !instructions_delivered
-                    && let Err(error) = append_fork_instructions_skipped_event(store, &inserted.id)
-                {
-                    tracing::warn!(%error, session = %inserted.id, "fork instructions skipped event write failed");
+                let skipped_extensions = [
+                    (instructions_requested && !instructions_delivered)
+                        .then_some(&FORK_INSTRUCTIONS_SKIP),
+                    (trim && !trim_delivered).then_some(&FORK_TRIM_SKIP),
+                ];
+                for skip in skipped_extensions.into_iter().flatten() {
+                    if let Err(error) =
+                        append_fork_extension_skipped_event(store, &inserted.id, skip)
+                    {
+                        tracing::warn!(%error, session = %inserted.id, kind = skip.kind, "fork extension skipped event write failed");
+                    }
                 }
                 if advertised.is_empty() {
                     inherit_config_option_snapshot(store, &parent_session_id, &inserted.id);
@@ -1029,7 +1045,7 @@ struct CursorRetry {
 
 /// `session/fork` at `fork_point`. An agent that rejects a cursor as invalid params no
 /// longer holds it, so the fork is retried once at the dialect's point, and the stored
-/// cursor is dropped only once that retry succeeds. Both attempts carry `instructions`.
+/// cursor is dropped only once that retry succeeds. Both attempts carry `extensions`.
 #[allow(clippy::too_many_arguments)]
 async fn fork_at(
     bridge: &AcpBridge,
@@ -1038,7 +1054,7 @@ async fn fork_at(
     mcp_servers: Vec<McpServer>,
     fork_point: Option<ForkPoint>,
     cursor_retry: Option<CursorRetry>,
-    instructions: Option<&str>,
+    extensions: ForkExtensions<'_>,
     state: &StateHandle,
 ) -> Result<(ForkSessionResponse, PendingSessionUpdates)> {
     let fork = |fork_point, mcp_servers| {
@@ -1047,7 +1063,7 @@ async fn fork_at(
             PathBuf::from(cwd),
             mcp_servers,
             fork_point,
-            instructions,
+            extensions,
         )
     };
     let error = match fork(fork_point, mcp_servers.clone()).await {

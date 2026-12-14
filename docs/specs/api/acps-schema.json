@@ -1268,6 +1268,11 @@
             ],
             "description": "Instructions for the forked session, handed to an adapter that advertises\n`_meta.acpStack.forkInstructions`, outside the child's prompts and events.",
             "default": null
+          },
+          "trim": {
+            "type": "boolean",
+            "description": "Trim the context the forked session's agent receives, through an adapter that\nadvertises `_meta.acpStack.forkTrim`. The child's prompts and events stay whole.",
+            "default": false
           }
         }
       },

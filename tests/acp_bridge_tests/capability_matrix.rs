@@ -1,4 +1,6 @@
-use acp_stack::runtime::agent::acp_bridge::{AcpBridge, AcpPermissionPolicy, ForkPoint};
+use acp_stack::runtime::agent::acp_bridge::{
+    AcpBridge, AcpPermissionPolicy, ForkExtensions, ForkPoint,
+};
 
 use crate::support::{fake_agent_config, fake_env, null_sink};
 
@@ -333,7 +335,7 @@ async fn fork_session_returns_child_session() {
             std::env::temp_dir(),
             vec![],
             None,
-            None,
+            ForkExtensions::default(),
         )
         .await
         .expect("session/fork");
@@ -367,7 +369,7 @@ async fn fork_session_returns_unsupported_capability_when_agent_disables_flag() 
             std::env::temp_dir(),
             vec![],
             None,
-            None,
+            ForkExtensions::default(),
         )
         .await
         .expect_err("must report unsupported capability");
@@ -410,7 +412,7 @@ async fn fork_session_sends_a_cursor_as_the_standard_cursor_id() {
             std::env::temp_dir(),
             vec![],
             Some(ForkPoint::Cursor("cursor_prompt_2".to_owned())),
-            None,
+            ForkExtensions::default(),
         )
         .await
         .expect("session/fork at a cursor");
@@ -458,7 +460,7 @@ async fn fork_session_sends_an_air_fork_point_on_the_catalog_declaration_alone()
             std::env::temp_dir(),
             vec![],
             Some(ForkPoint::AirMessageId("msg_previous_turn".to_owned())),
-            None,
+            ForkExtensions::default(),
         )
         .await
         .expect("session/fork with an AIR fork point");
