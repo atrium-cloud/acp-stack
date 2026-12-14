@@ -281,6 +281,9 @@ A fork child starts with the part of its parent's durable record that the fork h
 
 - A breakpoint fork leaves out the named prompt.
 - A head fork leaves out the first turn in flight when the fork is dispatched, or else the first turn submitted while the fork request is outstanding. With neither, it holds every prompt.
+    - A trailing `stalled` turn counts as in flight, since the agent may still be running it: the fork holds the prompts before it. A stalled turn followed by a settled one is held with it.
+    - On an adapter advertising `forkThroughCursor`, the newest held prompt's `cursor_id` travels as `_meta.acpStack.forkThroughCursorId`, so the adapter's cut matches this copy.
+    - A fork taken while the session's first turn runs or is stalled holds no prompt and names no cursor. When that turn settles before the adapter handles `session/fork`, the adapter's fork holds it and this copy does not.
 
 The child receives:
 

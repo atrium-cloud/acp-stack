@@ -36,10 +36,11 @@ const FORK_INHERITED_EVENT_KINDS: &[&str] = &[
 ];
 
 impl StateStore {
-    /// The last prompt a head fork of `session_id` holds: the newest prompt
-    /// with no turn in flight at or before it. A turn still running when the
-    /// fork is dispatched stays with the parent, matching adapters that fork
-    /// from the last settled turn.
+    /// The last prompt a head fork of `session_id` holds: the newest prompt that
+    /// is not stalled and has no turn in flight at or before it. A turn still
+    /// running when the fork is dispatched stays with the parent, and so does a
+    /// trailing stalled turn the agent may still be running, matching adapters
+    /// that fork from the last settled turn.
     pub fn newest_settled_prompt_id(&self, session_id: &str) -> Result<Option<String>> {
         Ok(self
             .connection()
@@ -48,6 +49,7 @@ impl StateStore {
                 SELECT id
                 FROM prompts
                 WHERE session_id = ?1
+                  AND status <> 'stalled'
                   AND NOT EXISTS (
                       SELECT 1 FROM prompts live
                       WHERE live.session_id = ?1

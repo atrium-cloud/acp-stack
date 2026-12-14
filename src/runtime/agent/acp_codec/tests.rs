@@ -990,6 +990,7 @@ const FORK_INSTRUCTIONS: ForkExtensions<'static> = ForkExtensions {
 fn fork_extensions_ride_beside_the_air_fork_point() {
     let meta = fork_request_meta(
         Some("msg_previous_turn"),
+        None,
         ForkExtensions {
             trim: true,
             ..FORK_INSTRUCTIONS
@@ -1008,7 +1009,7 @@ fn fork_extensions_ride_beside_the_air_fork_point() {
 
 #[test]
 fn fork_extensions_alone_make_the_whole_fork_meta() {
-    let meta = fork_request_meta(None, FORK_INSTRUCTIONS).expect("fork meta");
+    let meta = fork_request_meta(None, None, FORK_INSTRUCTIONS).expect("fork meta");
     assert_eq!(
         serde_json::to_value(&meta).expect("meta json"),
         serde_json::json!({ "acpStack": { "forkInstructions": "Keep to reading." } })
@@ -1018,14 +1019,30 @@ fn fork_extensions_alone_make_the_whole_fork_meta() {
         ..ForkExtensions::default()
     };
     assert_eq!(
-        serde_json::to_value(fork_request_meta(None, trimmed).expect("fork meta"))
+        serde_json::to_value(fork_request_meta(None, None, trimmed).expect("fork meta"))
             .expect("meta json"),
         serde_json::json!({ "acpStack": { "forkTrim": true } })
     );
-    assert_eq!(fork_request_meta(None, ForkExtensions::default()), None);
     assert_eq!(
-        fork_request_meta(Some("msg_previous_turn"), ForkExtensions::default()),
+        fork_request_meta(None, None, ForkExtensions::default()),
+        None
+    );
+    assert_eq!(
+        fork_request_meta(Some("msg_previous_turn"), None, ForkExtensions::default()),
         Some(air_fork_point_meta("msg_previous_turn"))
+    );
+}
+
+#[test]
+fn a_head_fork_cursor_rides_beside_the_fork_extensions() {
+    let meta =
+        fork_request_meta(None, Some("cursor_prompt_2"), FORK_INSTRUCTIONS).expect("fork meta");
+    assert_eq!(
+        serde_json::to_value(&meta).expect("meta json"),
+        serde_json::json!({ "acpStack": {
+            "forkThroughCursorId": "cursor_prompt_2",
+            "forkInstructions": "Keep to reading.",
+        } })
     );
 }
 

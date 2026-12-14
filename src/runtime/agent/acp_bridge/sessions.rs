@@ -39,6 +39,9 @@ pub enum ForkPoint {
     /// The standard `cursorId`: an agent session cursor naming the position just before
     /// the prompt. Never sent together with an AIR fork point, which codex-acp rejects.
     Cursor(String),
+    /// `_meta.acpStack.forkThroughCursorId` on a head fork: the cursor recorded before the
+    /// newest prompt the fork holds. The adapter keeps that prompt and its turn, and no later one.
+    ThroughCursor(String),
 }
 
 /// Asks the agent to cancel a session-opening request whose caller stopped waiting, as
@@ -311,15 +314,16 @@ impl AcpBridge {
         let connection = self.connection().await?;
         let source_session_id = session_id.0.to_string();
         let mut request = ForkSessionRequest::new(session_id, cwd).mcp_servers(mcp_servers);
-        let air_message_id = match &fork_point {
-            Some(ForkPoint::AirMessageId(message_id)) => Some(message_id.as_str()),
+        let (air_message_id, through_cursor_id) = match &fork_point {
+            Some(ForkPoint::AirMessageId(message_id)) => (Some(message_id.as_str()), None),
             Some(ForkPoint::Cursor(cursor_id)) => {
                 request = request.cursor_id(CursorId::new(Arc::<str>::from(cursor_id.as_str())));
-                None
+                (None, None)
             }
-            None => None,
+            Some(ForkPoint::ThroughCursor(cursor_id)) => (None, Some(cursor_id.as_str())),
+            None => (None, None),
         };
-        if let Some(meta) = fork_request_meta(air_message_id, extensions) {
+        if let Some(meta) = fork_request_meta(air_message_id, through_cursor_id, extensions) {
             request = request.meta(meta);
         }
         let (response, pending) = self

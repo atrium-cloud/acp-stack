@@ -54,6 +54,15 @@ An adapter that trims a forked session's context advertises `agentCapabilities._
 - The adapter decides what it trims from the context its agent receives. The child's prompt rows and events hold the whole conversation the fork holds.
 - An adapter without the capability is forked untrimmed, and the child records `session.fork.trim_skipped`.
 
+### Fork Through Cursor (local extension)
+
+An adapter that keeps a head fork through a named turn advertises `agentCapabilities._meta.acpStack.forkThroughCursor` as an object at `initialize`.
+
+- A head fork (a `POST /v1/sessions/{id}/fork` without `message_id`) sends `_meta.acpStack.forkThroughCursorId` on `session/fork`, beside any `forkInstructions` and `forkTrim`. Its value is the cursor recorded for the newest prompt the fork holds, the same id a breakpoint fork at that prompt sends as `cursorId`.
+- `cursorId` cuts before its prompt. `forkThroughCursorId` keeps its prompt and that prompt's turn, and cuts after them.
+- An adapter that rejects the cursor fails the fork with its error. acp-stack sends no retry without the field, which would bring back the cut mismatch the field closes.
+- A breakpoint fork never carries it. A head fork whose newest held prompt has no recorded cursor, or an adapter without the capability, sends the request without it, and the adapter cuts at its own settled head.
+
 ### Client capabilities
 
 The initialize request advertises the client capabilities `acp-stack` implements. Each flag is advertised only when its agent-to-client handlers exist, so the wire contract claims only support the runtime serves.

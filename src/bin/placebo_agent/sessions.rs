@@ -49,6 +49,9 @@ pub(crate) async fn handle_initialize(
     if state.args.cap_fork_trim {
         acp_stack.insert("forkTrim".to_owned(), serde_json::json!({}));
     }
+    if state.args.cap_fork_through_cursor {
+        acp_stack.insert("forkThroughCursor".to_owned(), serde_json::json!({}));
+    }
     if !acp_stack.is_empty() {
         let mut meta = serde_json::Map::new();
         meta.insert("acpStack".to_owned(), serde_json::Value::Object(acp_stack));

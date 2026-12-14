@@ -1959,6 +1959,49 @@ fn a_head_fork_holds_the_settled_turns_before_a_turn_in_flight() {
 }
 
 #[test]
+fn a_head_fork_leaves_a_trailing_stalled_turn_with_the_parent() {
+    let (_dir, store) = fresh_state("fork_head_stalled.sqlite");
+    insert_fork_session(&store, FORK_PARENT);
+    let first = seed_turn(&store, FORK_PARENT, "first turn");
+    complete_turn(&store, &first);
+    let second = seed_turn(&store, FORK_PARENT, "second turn");
+    store
+        .update_prompt_status(
+            &second.prompt_id,
+            PromptStatus::Stalled,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("prompt stalled");
+
+    let held = store
+        .newest_settled_prompt_id(FORK_PARENT)
+        .expect("settled lookup");
+    assert_eq!(held.as_deref(), Some(first.prompt_id.as_str()));
+    fork_child(&store, FORK_CHILD, FORK_PARENT, held.as_deref());
+    let child_log = session_log(&store, FORK_CHILD);
+    assert!(
+        child_log
+            .iter()
+            .all(|event| !event.payload_json.contains(&second.prompt_id)),
+        "the stalled turn stays with the parent: {child_log:#?}"
+    );
+
+    let third = seed_turn(&store, FORK_PARENT, "third turn");
+    complete_turn(&store, &third);
+    assert_eq!(
+        store
+            .newest_settled_prompt_id(FORK_PARENT)
+            .expect("settled lookup")
+            .as_deref(),
+        Some(third.prompt_id.as_str())
+    );
+}
+
+#[test]
 fn a_fork_of_a_session_with_no_prompts_carries_its_whole_conversation() {
     let (_dir, store) = fresh_state("fork_promptless.sqlite");
     insert_fork_session(&store, FORK_PARENT);

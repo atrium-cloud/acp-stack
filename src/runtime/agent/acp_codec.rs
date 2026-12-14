@@ -51,6 +51,9 @@ const PROMPT_CURSOR_ID_META_KEY: &str = "promptCursorId";
 const FORK_INSTRUCTIONS_META_KEY: &str = "forkInstructions";
 /// `_meta.acpStack` key on a `session/fork` request asking the adapter to trim the forked context.
 const FORK_TRIM_META_KEY: &str = "forkTrim";
+/// `_meta.acpStack` key on a head `session/fork` request naming the cursor whose prompt and
+/// turn the fork keeps last.
+const FORK_THROUGH_CURSOR_ID_META_KEY: &str = "forkThroughCursorId";
 
 /// `_meta` namespace of the JetBrains AIR fork extension, the fork-point key the
 /// vendor adapters (`claude-agent-acp`, `codex-acp`) read. `jetbrains` owns the
@@ -525,14 +528,21 @@ pub struct ForkExtensions<'a> {
     pub trim: bool,
 }
 
-/// The whole `_meta` of a `session/fork` request: the AIR fork point and the
-/// acp-stack extensions side by side, `None` when it carries neither.
+/// The whole `_meta` of a `session/fork` request: the AIR fork point, the cursor a head
+/// fork keeps through, and the acp-stack extensions side by side, `None` when it carries none.
 pub fn fork_request_meta(
     air_message_id: Option<&str>,
+    through_cursor_id: Option<&str>,
     extensions: ForkExtensions<'_>,
 ) -> Option<Meta> {
     let mut meta = air_message_id.map(air_fork_point_meta).unwrap_or_default();
     let mut acp_stack = serde_json::Map::new();
+    if let Some(cursor_id) = through_cursor_id {
+        acp_stack.insert(
+            FORK_THROUGH_CURSOR_ID_META_KEY.to_owned(),
+            serde_json::Value::String(cursor_id.to_owned()),
+        );
+    }
     if let Some(instructions) = extensions.instructions {
         acp_stack.insert(
             FORK_INSTRUCTIONS_META_KEY.to_owned(),

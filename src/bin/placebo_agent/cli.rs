@@ -89,6 +89,10 @@ pub(crate) struct AcpArgs {
     /// session's context does.
     #[arg(long)]
     pub(crate) cap_fork_trim: bool,
+    /// Advertise `_meta.acpStack.forkThroughCursor`, the way an adapter that keeps a head
+    /// fork through a named cursor's turn does.
+    #[arg(long)]
+    pub(crate) cap_fork_through_cursor: bool,
     /// Require `_meta.jetbrains.air.fork` to name this id on `session/fork`,
     /// the way the vendor adapters read their fork point.
     #[arg(long)]

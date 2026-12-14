@@ -131,6 +131,9 @@ const FORK_INSTRUCTIONS_KEY: &str = "forkInstructions";
 /// `capabilities._meta.acpStack.forkTrim`: the adapter trims the context of a forked session
 /// whose `session/fork` request carries `_meta.acpStack.forkTrim: true`.
 const FORK_TRIM_KEY: &str = "forkTrim";
+/// `capabilities._meta.acpStack.forkThroughCursor`: on a head `session/fork` the adapter keeps
+/// the branch through the turn of the cursor in `_meta.acpStack.forkThroughCursorId`.
+const FORK_THROUGH_CURSOR_KEY: &str = "forkThroughCursor";
 
 impl AgentCapabilitiesDto {
     /// Pair the advertisement with the installed harness/adapter versions from
@@ -209,6 +212,11 @@ impl AgentCapabilitiesDto {
     /// Whether the adapter trims a forked session's context when `session/fork` `_meta` asks.
     pub fn supports_fork_trim(&self) -> bool {
         self.supports_acp_stack_extension(FORK_TRIM_KEY)
+    }
+
+    /// Whether a head fork can name, in `session/fork` `_meta`, the cursor it keeps through.
+    pub fn supports_fork_through_cursor(&self) -> bool {
+        self.supports_acp_stack_extension(FORK_THROUGH_CURSOR_KEY)
     }
 
     fn supports_acp_stack_extension(&self, key: &str) -> bool {
@@ -738,12 +746,16 @@ mod tests {
     #[test]
     fn fork_extensions_are_supported_only_when_advertised_as_an_object() {
         type Supports = fn(&AgentCapabilitiesDto) -> bool;
-        let lookups: [(&str, Supports); 2] = [
+        let lookups: [(&str, Supports); 3] = [
             (
                 FORK_INSTRUCTIONS_KEY,
                 AgentCapabilitiesDto::supports_fork_instructions,
             ),
             (FORK_TRIM_KEY, AgentCapabilitiesDto::supports_fork_trim),
+            (
+                FORK_THROUGH_CURSOR_KEY,
+                AgentCapabilitiesDto::supports_fork_through_cursor,
+            ),
         ];
         let advertising = |key: &str, value: Value| {
             let mut acp_stack = serde_json::Map::new();

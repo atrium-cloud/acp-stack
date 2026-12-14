@@ -534,11 +534,14 @@ impl AgentSupervisor {
                     )
                 }
                 None => {
+                    let keeps_through_cursor = bridge.capabilities().supports_fork_through_cursor();
                     let job_parent_session_id = parent_session_id.to_owned();
-                    let held_through_prompt_id = state
-                        .read(move |store| store.newest_settled_prompt_id(&job_parent_session_id))
+                    let (fork_point, held_through_prompt_id) = state
+                        .read(move |store| {
+                            head_fork_hold(store, &job_parent_session_id, keeps_through_cursor)
+                        })
                         .await?;
-                    (None, None, held_through_prompt_id)
+                    (fork_point, None, held_through_prompt_id)
                 }
             };
         let resolved_cwd = resolve_session_cwd(
@@ -1035,6 +1038,27 @@ struct BreakpointFork {
     held_through_prompt_id: Option<String>,
 }
 
+/// The fork point and held-through prompt of a head fork: the newest settled prompt, and
+/// its recorded cursor as the point to keep through when `keeps_through_cursor` and the
+/// prompt has one. Otherwise the adapter picks its own cut.
+fn head_fork_hold(
+    store: &StateStore,
+    parent_session_id: &str,
+    keeps_through_cursor: bool,
+) -> Result<(Option<ForkPoint>, Option<String>)> {
+    let Some(held_through_prompt_id) = store.newest_settled_prompt_id(parent_session_id)? else {
+        return Ok((None, None));
+    };
+    let fork_point = if keeps_through_cursor {
+        store
+            .prompt_cursor_id(&held_through_prompt_id)?
+            .map(ForkPoint::ThroughCursor)
+    } else {
+        None
+    };
+    Ok((fork_point, Some(held_through_prompt_id)))
+}
+
 /// What a cursor fork falls back to when the agent rejects the cursor.
 struct CursorRetry {
     /// The prompt row holding the cursor.
@@ -1299,5 +1323,84 @@ async fn provision_session_option_value(
             Ok(None)
         }
         Err(other) => Err(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PARENT: &str = "sess_parent";
+
+    fn settle_prompt(store: &StateStore, prompt_id: &str, status: PromptStatus) {
+        store
+            .insert_prompt(NewPromptRecord {
+                id: prompt_id.to_owned(),
+                session_id: PARENT.to_owned(),
+                prompt_json: r#"[{"type":"text","text":"turn"}]"#.to_owned(),
+            })
+            .expect("prompt inserted");
+        store
+            .update_prompt_status(prompt_id, status, None, None, None, None, None)
+            .expect("prompt settled");
+    }
+
+    #[test]
+    fn a_head_fork_keeps_through_the_cursor_of_its_held_prompt_only() {
+        let tempdir = tempfile::tempdir().expect("tempdir");
+        let store = StateStore::open(tempdir.path().join("state.sqlite")).expect("state open");
+        store.migrate().expect("migrate");
+        store
+            .insert_session(NewSessionRecord {
+                id: PARENT.to_owned(),
+                agent_id: "fake".to_owned(),
+                cwd: "/tmp/sess_parent".to_owned(),
+                title: None,
+                metadata_json: "{}".to_owned(),
+            })
+            .expect("session inserted");
+        assert_eq!(
+            head_fork_hold(&store, PARENT, true).expect("hold"),
+            (None, None)
+        );
+
+        settle_prompt(&store, "prm_1", PromptStatus::Completed);
+        store
+            .set_prompt_cursor_id("prm_1", Some("cursor_prompt_1"))
+            .expect("cursor recorded");
+        assert_eq!(
+            head_fork_hold(&store, PARENT, true).expect("hold"),
+            (
+                Some(ForkPoint::ThroughCursor("cursor_prompt_1".to_owned())),
+                Some("prm_1".to_owned())
+            )
+        );
+        assert_eq!(
+            head_fork_hold(&store, PARENT, false).expect("hold"),
+            (None, Some("prm_1".to_owned()))
+        );
+
+        // The agent may still be running a stalled turn, so it stays with the parent.
+        settle_prompt(&store, "prm_2", PromptStatus::Stalled);
+        assert_eq!(
+            head_fork_hold(&store, PARENT, true).expect("hold"),
+            (
+                Some(ForkPoint::ThroughCursor("cursor_prompt_1".to_owned())),
+                Some("prm_1".to_owned())
+            )
+        );
+
+        // A turn settled after it is held, the stalled one with it.
+        settle_prompt(&store, "prm_3", PromptStatus::Completed);
+        store
+            .set_prompt_cursor_id("prm_3", Some("cursor_prompt_3"))
+            .expect("cursor recorded");
+        assert_eq!(
+            head_fork_hold(&store, PARENT, true).expect("hold"),
+            (
+                Some(ForkPoint::ThroughCursor("cursor_prompt_3".to_owned())),
+                Some("prm_3".to_owned())
+            )
+        );
     }
 }

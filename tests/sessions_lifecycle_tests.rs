@@ -1664,6 +1664,68 @@ async fn an_inherited_prompt_forks_at_its_kept_cursor() {
     );
 }
 
+/// An adapter advertising `forkThroughCursor` is told where a head fork's copied log ends,
+/// so a turn settling while the fork is outstanding stays out of the child's context too.
+#[tokio::test]
+async fn a_head_fork_keeps_through_the_cursor_of_its_held_prompt() {
+    let record = tempfile::tempdir().expect("record dir");
+    let record_path = record.path().join("forks.jsonl");
+    let harness = Harness::spawn_with(|config| {
+        config.agent.args.extend([
+            "--response-cursor-ids".to_owned(),
+            "--cap-fork-through-cursor".to_owned(),
+            "--fork-record".to_owned(),
+            record_path.display().to_string(),
+        ]);
+    })
+    .await;
+    let session_id = create_session(&harness).await;
+    submit_and_settle_ids(&harness, &session_id, "first turn").await;
+    let (_, second_message_id) = submit_and_settle_ids(&harness, &session_id, "second turn").await;
+
+    fork_at(&harness, &session_id, None).await;
+    fork_at(&harness, &session_id, Some(&second_message_id)).await;
+    assert_eq!(
+        recorded_forks(&record_path),
+        [
+            json!({
+                "cursorId": null,
+                "airMessageId": null,
+                "acpStack": { "forkThroughCursorId": "cursor_prompt_2" },
+            }),
+            fork_keys(Some("cursor_prompt_2"), None),
+        ]
+    );
+}
+
+/// A held prompt without a cursor leaves the cut to the adapter, rather than naming an
+/// older prompt's cursor.
+#[tokio::test]
+async fn a_head_fork_whose_held_prompt_has_no_cursor_names_none() {
+    let record = tempfile::tempdir().expect("record dir");
+    let record_path = record.path().join("forks.jsonl");
+    let harness = Harness::spawn_with(|config| {
+        config.agent.args.extend([
+            "--agent-message-id".to_owned(),
+            TURN_MESSAGE_ID.to_owned(),
+            "--announce-fork-cursors".to_owned(),
+            "--cursorless-prompt".to_owned(),
+            "3".to_owned(),
+            "--cap-fork-through-cursor".to_owned(),
+            "--fork-record".to_owned(),
+            record_path.display().to_string(),
+        ]);
+    })
+    .await;
+    let session_id = create_session(&harness).await;
+    submit_and_settle_ids(&harness, &session_id, "first turn").await;
+    submit_and_settle_ids(&harness, &session_id, "second turn").await;
+    submit_and_settle_ids(&harness, &session_id, "third turn").await;
+
+    fork_at(&harness, &session_id, None).await;
+    assert_eq!(recorded_forks(&record_path), [fork_keys(None, None)]);
+}
+
 /// A cursor id the agent returns on its `session/prompt` response needs no anchor, so a
 /// session's first prompt and the first prompt after a re-attach are breakpoints.
 #[tokio::test]
