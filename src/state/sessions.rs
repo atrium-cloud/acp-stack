@@ -64,6 +64,9 @@ pub const EVENT_KIND_PROMPT_SETTLED: &str = "prompt.settled";
 pub const PROMPT_SETTLED_EVENT_MESSAGE: &str = "prompt settled";
 /// MCP servers were dropped because the agent does not advertise their transport.
 pub const EVENT_KIND_MCP_SESSION_SKIPPED: &str = "mcp.session_skipped";
+/// A fork child's instructions were left out because the agent does not advertise
+/// `_meta.acpStack.forkInstructions`.
+pub const EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED: &str = "session.fork.instructions_skipped";
 /// A configured mode or model was ignored because the agent lacks the capability.
 pub const EVENT_KIND_SESSION_CAPABILITY_IGNORED: &str = "session.capability_ignored";
 /// The runtime created the session through ACP `session/new`; written only by that path.

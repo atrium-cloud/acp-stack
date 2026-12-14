@@ -1,5 +1,8 @@
 use super::*;
 
+/// Longest fork `instructions` accepted, in bytes after trimming.
+const MAX_FORK_INSTRUCTIONS_BYTES: usize = 8 * 1024;
+
 #[derive(Deserialize, Default, schemars::JsonSchema)]
 pub(crate) struct SessionsCreateBody {
     #[serde(default)]
@@ -145,6 +148,34 @@ pub(crate) struct SessionsForkBody {
     message_id: Option<String>,
     #[serde(default, alias = "target")]
     target_id: Option<String>,
+    /// Instructions for the forked session, handed to an adapter that advertises
+    /// `_meta.acpStack.forkInstructions`, outside the child's prompts and events.
+    #[serde(default)]
+    instructions: Option<String>,
+}
+
+/// The trimmed fork instructions, refusing blank or oversized text.
+fn validated_fork_instructions(raw: Option<String>) -> Result<Option<String>> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let instructions = raw.trim();
+    if instructions.is_empty() {
+        return Err(StackError::InvalidParam {
+            field: "instructions",
+            reason: "instructions must not be blank".to_owned(),
+        });
+    }
+    if instructions.len() > MAX_FORK_INSTRUCTIONS_BYTES {
+        return Err(StackError::InvalidParam {
+            field: "instructions",
+            reason: format!(
+                "instructions are {} bytes, over the {MAX_FORK_INSTRUCTIONS_BYTES}-byte cap",
+                instructions.len()
+            ),
+        });
+    }
+    Ok(Some(instructions.to_owned()))
 }
 
 pub(crate) async fn sessions_fork_handler(
@@ -153,6 +184,7 @@ pub(crate) async fn sessions_fork_handler(
     body: Option<Json<SessionsForkBody>>,
 ) -> std::result::Result<ApiSuccess<SessionResponse>, StackError> {
     let Json(payload) = body.unwrap_or_default();
+    let instructions = validated_fork_instructions(payload.instructions)?;
     let target = target_for_existing_session(&state, &id, payload.target_id.as_deref()).await?;
     ensure_agent_started(&state, &target.target_id).await?;
     let cwd = payload
@@ -168,6 +200,7 @@ pub(crate) async fn sessions_fork_handler(
             mcp_servers,
             &state.config.workspace.root,
             payload.message_id,
+            instructions,
             &state.state,
         )
         .await?;
@@ -227,5 +260,39 @@ async fn persist_mcp_attached(
             session_id,
             "failed to re-read the session after mcp.session_attached"
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused_field(raw: &str) -> &'static str {
+        match validated_fork_instructions(Some(raw.to_owned())) {
+            Err(StackError::InvalidParam { field, .. }) => field,
+            other => panic!("expected an invalid instructions param, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn fork_instructions_are_trimmed_and_optional() {
+        assert_eq!(validated_fork_instructions(None).expect("absent"), None);
+        assert_eq!(
+            validated_fork_instructions(Some("\n  Keep to reading.  \n".to_owned()))
+                .expect("present"),
+            Some("Keep to reading.".to_owned())
+        );
+    }
+
+    #[test]
+    fn blank_fork_instructions_are_refused() {
+        assert_eq!(refused_field(" \n\t "), "instructions");
+    }
+
+    #[test]
+    fn fork_instructions_over_the_byte_cap_are_refused() {
+        let at_cap = "é".repeat(MAX_FORK_INSTRUCTIONS_BYTES / 2);
+        assert!(validated_fork_instructions(Some(at_cap.clone())).is_ok());
+        assert_eq!(refused_field(&format!("{at_cap}x")), "instructions");
     }
 }

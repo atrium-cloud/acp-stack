@@ -2063,6 +2063,55 @@ fn each_session_log_numbers_its_events_contiguously_across_a_fork() {
 }
 
 #[test]
+fn a_fork_child_records_the_seq_of_its_last_inherited_event() {
+    let (_dir, store) = fresh_state("fork_inherited_seq.sqlite");
+    let [_, second, _] = seed_fork_parent(&store);
+    let fork_into = |child_id: &str, parent_id: &str, held_through_prompt_id: Option<&str>| {
+        store
+            .insert_forked_session(
+                "fake",
+                format!("agent_{child_id}"),
+                NewSessionRecord {
+                    id: child_id.to_owned(),
+                    agent_id: "fake".to_owned(),
+                    cwd: format!("/tmp/{child_id}"),
+                    title: None,
+                    metadata_json: r#"{"fork":{"strategy":"acp_native"}}"#.to_owned(),
+                },
+                parent_id,
+                held_through_prompt_id,
+                true,
+                false,
+            )
+            .expect("fork child inserted")
+    };
+    let inherited_event_seq = |metadata_json: &str| {
+        serde_json::from_str::<serde_json::Value>(metadata_json).expect("metadata json")["fork"]
+            ["inherited_event_seq"]
+            .clone()
+    };
+
+    let child = fork_into(FORK_CHILD, FORK_PARENT, Some(&second.prompt_id));
+    let inherited = session_log(&store, FORK_CHILD).len() as u64;
+    assert!(inherited > 0, "the fork holds two turns");
+    assert_eq!(inherited_event_seq(&child.metadata_json), inherited);
+    let stored = store
+        .get_session(FORK_CHILD)
+        .expect("child lookup")
+        .expect("child exists");
+    assert_eq!(inherited_event_seq(&stored.metadata_json), inherited);
+    let forked = store
+        .append_session_event(FORK_CHILD, "info", "session.forked", "", "{}")
+        .expect("child append");
+    assert_eq!(forked.seq, Some(inherited + 1));
+
+    let empty_parent = "sess_fork_empty_parent";
+    insert_fork_session(&store, empty_parent);
+    let empty_child = fork_into("sess_fork_empty_child", empty_parent, None);
+    assert_eq!(inherited_event_seq(&empty_child.metadata_json), 0);
+}
+
+#[test]
 fn session_event_cursors_page_the_same_after_the_database_reopens() {
     let tempdir = tempfile::tempdir().expect("tempdir should be created");
     let path = tempdir.path().join("state.sqlite");

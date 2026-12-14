@@ -38,6 +38,9 @@ const PROMPT_CANCEL_SETTLE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// session still stays out of later listings.
 const PENDING_SESSION_DELETE_MAX_ATTEMPTS: u32 = 3;
 
+/// The advertisement a `session.fork.instructions_skipped` event names as missing.
+const FORK_INSTRUCTIONS_CAPABILITY: &str = "_meta.acpStack.forkInstructions";
+
 /// Decision reason recorded on permission requests settled by a session cancel.
 const CANCELLED_SESSION_PERMISSION_REASON: &str = "session-cancelled";
 
@@ -100,11 +103,12 @@ use crate::state::{
     EVENT_KIND_MCP_SESSION_SKIPPED, EVENT_KIND_PROMPT_ERRORED, EVENT_KIND_PROMPT_INFERENCE_FAILED,
     EVENT_KIND_PROMPT_SETTLED, EVENT_KIND_PROMPT_STALL_RESOLVED, EVENT_KIND_PROMPT_USAGE_REPORTED,
     EVENT_KIND_SESSION_AVAILABLE, EVENT_KIND_SESSION_CANCEL_REQUESTED,
-    EVENT_KIND_SESSION_CAPABILITY_IGNORED, EVENT_KIND_SESSION_CREATED, EVENT_KIND_SESSION_UPDATE,
-    EVENT_SOURCE_ACP, EVENT_SOURCE_SYSTEM, FailureClass, ListedSessionRecord, NewPromptRecord,
-    NewSessionRecord, PROMPT_SETTLED_EVENT_MESSAGE, PromptRecord, PromptSettle, PromptSettlement,
-    PromptStatus, SESSION_STATUS_ACTIVE, SESSION_STATUS_CLOSED, SessionRecord, StateHandle,
-    StateStore, next_prompt_id, next_prompt_message_id, next_session_id, prompt_outcome_payload,
+    EVENT_KIND_SESSION_CAPABILITY_IGNORED, EVENT_KIND_SESSION_CREATED,
+    EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED, EVENT_KIND_SESSION_UPDATE, EVENT_SOURCE_ACP,
+    EVENT_SOURCE_SYSTEM, FailureClass, ListedSessionRecord, NewPromptRecord, NewSessionRecord,
+    PROMPT_SETTLED_EVENT_MESSAGE, PromptRecord, PromptSettle, PromptSettlement, PromptStatus,
+    SESSION_STATUS_ACTIVE, SESSION_STATUS_CLOSED, SessionRecord, StateHandle, StateStore,
+    next_prompt_id, next_prompt_message_id, next_session_id, prompt_outcome_payload,
 };
 
 use self::bridge::*;
@@ -275,6 +279,28 @@ fn append_mcp_skipped_event(
         "warn",
         EVENT_KIND_MCP_SESSION_SKIPPED,
         "mcp servers skipped for session",
+        &payload,
+    )?;
+    Ok(())
+}
+
+/// Record that a fork child was opened without the instructions its request carried,
+/// because the agent does not advertise taking them. The text itself is never recorded.
+fn append_fork_instructions_skipped_event(store: &StateStore, session_id: &str) -> Result<()> {
+    tracing::warn!(
+        session_id,
+        "fork instructions skipped: the agent does not advertise _meta.acpStack.forkInstructions"
+    );
+    let payload = json!({
+        "session_id": session_id,
+        "capability": FORK_INSTRUCTIONS_CAPABILITY,
+    })
+    .to_string();
+    store.append_session_event(
+        session_id,
+        "warn",
+        EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED,
+        "fork instructions skipped for session",
         &payload,
     )?;
     Ok(())
@@ -1010,6 +1036,39 @@ mod tests {
         assert!(
             events[0].payload_json.contains("mcpCapabilities.http"),
             "{events:?}"
+        );
+    }
+
+    #[test]
+    fn skipped_fork_instructions_name_the_missing_capability() {
+        let tempdir = tempfile::tempdir().expect("tempdir");
+        let store = StateStore::open(tempdir.path().join("state.sqlite")).expect("state open");
+        store.migrate().expect("migrate");
+        store
+            .insert_session(NewSessionRecord {
+                id: "sess_side".to_owned(),
+                agent_id: "fake".to_owned(),
+                cwd: "/tmp/sess_side".to_owned(),
+                title: None,
+                metadata_json: "{}".to_owned(),
+            })
+            .expect("session inserted");
+
+        append_fork_instructions_skipped_event(&store, "sess_side").expect("skip recorded");
+
+        let events = store
+            .query_events(crate::state::LogFilter {
+                kind: Some(EVENT_KIND_SESSION_FORK_INSTRUCTIONS_SKIPPED),
+                ..crate::state::LogFilter::with_limit(10)
+            })
+            .expect("query events");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].level, "warn");
+        let payload: serde_json::Value =
+            serde_json::from_str(&events[0].payload_json).expect("payload is json");
+        assert_eq!(
+            payload,
+            json!({ "session_id": "sess_side", "capability": FORK_INSTRUCTIONS_CAPABILITY })
         );
     }
 

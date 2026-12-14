@@ -1260,6 +1260,14 @@
               "null"
             ],
             "default": null
+          },
+          "instructions": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Instructions for the forked session, handed to an adapter that advertises\n`_meta.acpStack.forkInstructions`, outside the child's prompts and events.",
+            "default": null
           }
         }
       },

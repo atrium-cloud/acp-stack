@@ -125,6 +125,9 @@ const META_KEY: &str = "_meta";
 const ACP_STACK_META_KEY: &str = "acpStack";
 /// `capabilities._meta.acpStack.launchEnv`: the adapter takes `_acpStack/launch_env`.
 const LAUNCH_ENV_KEY: &str = "launchEnv";
+/// `capabilities._meta.acpStack.forkInstructions`: the adapter reads instructions from a
+/// `session/fork` request's `_meta.acpStack.forkInstructions`.
+const FORK_INSTRUCTIONS_KEY: &str = "forkInstructions";
 
 impl AgentCapabilitiesDto {
     /// Pair the advertisement with the installed harness/adapter versions from
@@ -192,10 +195,19 @@ impl AgentCapabilitiesDto {
     /// Whether the adapter takes `_acpStack/launch_env`, so a new provider set reaches its later
     /// agent launches without a restart.
     pub fn supports_launch_env(&self) -> bool {
+        self.supports_acp_stack_extension(LAUNCH_ENV_KEY)
+    }
+
+    /// Whether the adapter takes instructions for a forked session in `session/fork` `_meta`.
+    pub fn supports_fork_instructions(&self) -> bool {
+        self.supports_acp_stack_extension(FORK_INSTRUCTIONS_KEY)
+    }
+
+    fn supports_acp_stack_extension(&self, key: &str) -> bool {
         self.capabilities
             .get(META_KEY)
             .and_then(|meta| meta.get(ACP_STACK_META_KEY))
-            .and_then(|stack| stack.get(LAUNCH_ENV_KEY))
+            .and_then(|stack| stack.get(key))
             .is_some_and(Value::is_object)
     }
 
@@ -713,6 +725,24 @@ mod tests {
             fork_keeps_cursors: false,
         };
         assert!(!no_mcp_key.advertises_mcp_support());
+    }
+
+    #[test]
+    fn fork_instructions_are_supported_only_when_advertised_as_an_object() {
+        let advertised = |capabilities: Value| {
+            let mut snapshot = capabilities_with(json!({}));
+            snapshot.capabilities = capabilities;
+            snapshot.supports_fork_instructions()
+        };
+        assert!(advertised(
+            json!({ "_meta": { "acpStack": { "forkInstructions": {} } } })
+        ));
+        assert!(!advertised(
+            json!({ "_meta": { "acpStack": { "forkInstructions": true } } })
+        ));
+        assert!(!advertised(
+            json!({ "_meta": { "acpStack": { "launchEnv": {} } } })
+        ));
     }
 
     #[test]

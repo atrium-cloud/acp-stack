@@ -333,6 +333,7 @@ async fn fork_session_returns_child_session() {
             std::env::temp_dir(),
             vec![],
             None,
+            None,
         )
         .await
         .expect("session/fork");
@@ -365,6 +366,7 @@ async fn fork_session_returns_unsupported_capability_when_agent_disables_flag() 
             agent_client_protocol::v1::schema::SessionId::new("sess_parent"),
             std::env::temp_dir(),
             vec![],
+            None,
             None,
         )
         .await
@@ -408,6 +410,7 @@ async fn fork_session_sends_a_cursor_as_the_standard_cursor_id() {
             std::env::temp_dir(),
             vec![],
             Some(ForkPoint::Cursor("cursor_prompt_2".to_owned())),
+            None,
         )
         .await
         .expect("session/fork at a cursor");
@@ -455,6 +458,7 @@ async fn fork_session_sends_an_air_fork_point_on_the_catalog_declaration_alone()
             std::env::temp_dir(),
             vec![],
             Some(ForkPoint::AirMessageId("msg_previous_turn".to_owned())),
+            None,
         )
         .await
         .expect("session/fork with an AIR fork point");

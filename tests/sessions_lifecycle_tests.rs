@@ -897,6 +897,42 @@ async fn fork_session_records_parent_lineage() {
     assert_eq!(metadata["fork"]["parent_session_id"], session_id);
     assert_eq!(metadata["fork"]["strategy"], "acp_native");
     assert!(metadata["fork"]["message_id"].is_null());
+    assert!(metadata["fork"].get("instructions_delivered").is_none());
+}
+
+#[tokio::test]
+async fn fork_instructions_an_agent_does_not_advertise_are_skipped_without_failing_the_fork() {
+    let harness = Harness::spawn().await;
+    let session_id = create_session(&harness).await;
+    let instructions = "This is a side session. Read, search and answer by default.";
+
+    let response = http()
+        .post(format!(
+            "{}/v1/sessions/{}/fork",
+            harness.base_url, session_id
+        ))
+        .header("Authorization", session_bearer())
+        .json(&json!({ "instructions": instructions }))
+        .send()
+        .await
+        .expect("fork");
+    assert_eq!(response.status(), StatusCode::OK);
+    let forked: Value = response.json().await.expect("fork json");
+    let child_id = forked["data"]["id"].as_str().expect("child id").to_owned();
+
+    let metadata: Value =
+        serde_json::from_str(forked["data"]["metadata_json"].as_str().expect("metadata"))
+            .expect("metadata json");
+    assert_eq!(metadata["fork"]["instructions_delivered"], false);
+    let skipped = event_payloads(&harness, &child_id, "session.fork.instructions_skipped").await;
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(skipped[0]["capability"], "_meta.acpStack.forkInstructions");
+    let log = session_events(&harness, &child_id).await;
+    assert!(
+        log.iter()
+            .all(|event| !event.to_string().contains(instructions)),
+        "{log:#?}"
+    );
 }
 
 #[tokio::test]

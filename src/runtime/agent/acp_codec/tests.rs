@@ -982,6 +982,34 @@ fn air_fork_point_meta_carries_the_versioned_jetbrains_key() {
 }
 
 #[test]
+fn fork_instructions_ride_beside_the_air_fork_point() {
+    let meta =
+        fork_request_meta(Some("msg_previous_turn"), Some("Keep to reading.")).expect("fork meta");
+    assert_eq!(
+        air_fork_point_message_id(Some(&meta)),
+        Some("msg_previous_turn")
+    );
+    assert_eq!(
+        serde_json::to_value(&meta).expect("meta json")["acpStack"],
+        serde_json::json!({ "forkInstructions": "Keep to reading." })
+    );
+}
+
+#[test]
+fn fork_instructions_alone_make_the_whole_fork_meta() {
+    let meta = fork_request_meta(None, Some("Keep to reading.")).expect("fork meta");
+    assert_eq!(
+        serde_json::to_value(&meta).expect("meta json"),
+        serde_json::json!({ "acpStack": { "forkInstructions": "Keep to reading." } })
+    );
+    assert_eq!(fork_request_meta(None, None), None);
+    assert_eq!(
+        fork_request_meta(Some("msg_previous_turn"), None),
+        Some(air_fork_point_meta("msg_previous_turn"))
+    );
+}
+
+#[test]
 fn air_fork_point_of_another_version_is_not_read_back() {
     let mut meta = Meta::new();
     meta.insert(

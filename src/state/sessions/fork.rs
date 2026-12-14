@@ -5,6 +5,9 @@ use super::events::next_session_event_seq;
 use super::queries::{insert_session_row, new_active_session_row};
 use super::*;
 
+/// Where a fork child's metadata records the `seq` of its last inherited event, `0` for none.
+const FORK_INHERITED_EVENT_SEQ_PATH: &str = "$.fork.inherited_event_seq";
+
 /// `sessionUpdate` tag of an ACP `subagent_update`.
 const SUBAGENT_UPDATE_KIND: &str = "subagent_update";
 
@@ -75,7 +78,9 @@ impl StateStore {
     ///
     /// Copies keep every column but the row id, the session id, and `seq`, so
     /// a carried payload still names the prompt row that recorded its turn.
-    /// Copies take the child's own seqs, contiguous from 1 in log order. A
+    /// Copies take the child's own seqs, contiguous from 1 in log order, and the
+    /// last of them is written to the child metadata's `fork.inherited_event_seq`
+    /// (`0` when none), which needs the metadata to hold a `fork` object. A
     /// prompt copy keeps its `cursor_id` and acknowledgement when `keeps_cursors`
     /// says the adapter's cursors hold in a fork. Otherwise it carries no
     /// `cursor_id`, and keeps its acknowledgement only when
@@ -216,6 +221,20 @@ impl StateStore {
                 copied.push(("events", event_id, created_at));
             }
         }
+        row.metadata_json = transaction.query_row(
+            r#"
+            UPDATE sessions
+            SET metadata_json = json_set(metadata_json, ?2, ?3)
+            WHERE id = ?1
+            RETURNING metadata_json
+            "#,
+            params![
+                row.id,
+                FORK_INHERITED_EVENT_SEQ_PATH,
+                sequence_param(row.event_seq)?
+            ],
+            |stored| stored.get(0),
+        )?;
 
         if self.external_logging_enabled() {
             sink_outbox::enqueue(&transaction, "sessions", &row.id, &row.created_at)?;

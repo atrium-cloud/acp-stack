@@ -854,13 +854,17 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
 ### `POST /v1/sessions/{id}/fork`
 
 - Tier: `session`
-- Request: optional `cwd`, `target_id` (alias `target`), and `{ "message_id": "<prompt message id>" }`.
+- Request: optional `cwd`, `target_id` (alias `target`), `{ "message_id": "<prompt message id>" }`, and `{ "instructions": "<text>" }`.
 - Response: standard envelope.
-- Errors: `501 agent.unsupported_capability` reports unsupported fork capabilities. `400 request.invalid_param` is returned when the fork point cannot be resolved for the running agent.
+- Errors: `501 agent.unsupported_capability` reports unsupported fork capabilities. `400 request.invalid_param` is returned when the fork point cannot be resolved for the running agent, and for `instructions` that are blank or over 8 KiB after trimming.
+- Instructions: the trimmed text reaches the adapter as `_meta.acpStack.forkInstructions` on `session/fork` when it advertises that capability (see [Fork Instructions](../acp/acp-bridge.md#fork-instructions)). The child's prompt rows and conversation stay exactly what the fork holds.
+    - The child's `metadata_json.fork.instructions_delivered` is `true` when the adapter received them and `false` when it does not advertise the capability. A fork without `instructions` carries no such key.
+    - An undelivered fork still succeeds, and the child records a `session.fork.instructions_skipped` event.
 - Notes: forks a session through ACP. Without `message_id` the fork carries the parent's settled history: the turns settled when the fork is dispatched. A turn still in flight at that moment, and one submitted while the fork request is outstanding, stay with the parent.
 - Breakpoint semantics: a fork with `message_id` ends just before the named prompt. The named prompt, its turn, and everything after it stay out of the fork, which leaves the fork ready to receive an edited version of that prompt. acp-stack requires this cut of every adapter it forks at a message id.
 - Child history: the child's durable record opens with the part of the parent's conversation the fork holds, written with the child row in one transaction.
     - `GET /v1/sessions/{id}/events` on the child replays the parent's conversation rows up to the fork point in the parent's log order, numbered from `seq` 1 in the child's log, followed by the child's own `session.forked` row. The parent's lifecycle rows stay with the parent.
+    - The child's `metadata_json.fork.inherited_event_seq` is the `seq` of its last inherited row, `0` when none. The response's `event_seq` also counts the child's own rows after it.
     - The child's prompt rows include the parent's prompts up to the fork point, with their message ids. On an adapter declaring `fork_keeps_cursors` they keep their session cursors and acknowledgement, and on an adapter with a declared fork-point dialect they keep their acknowledgement, so the child can itself be forked at an inherited `message_id`; on any other adapter they are unacknowledged.
     - See [Fork Inheritance](../state-logging.md#fork-inheritance) for which rows are carried and how they are keyed.
 - `message_id` is always an acp-stack prompt message id from the parent session, acknowledged by the agent. When the parent is itself a fork, its inherited prompts qualify too. acp-stack translates it into the fork point the running adapter reads:

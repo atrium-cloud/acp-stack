@@ -47,6 +47,8 @@ const PROMPT_ID_META_KEY: &str = "promptId";
 /// `_meta.acpStack` key on a `session/prompt` response naming the session cursor
 /// before that prompt.
 const PROMPT_CURSOR_ID_META_KEY: &str = "promptCursorId";
+/// `_meta.acpStack` key on a `session/fork` request carrying instructions for the forked session.
+const FORK_INSTRUCTIONS_META_KEY: &str = "forkInstructions";
 
 /// `_meta` namespace of the JetBrains AIR fork extension, the fork-point key the
 /// vendor adapters (`claude-agent-acp`, `codex-acp`) read. `jetbrains` owns the
@@ -510,6 +512,24 @@ pub fn air_fork_point_meta(message_id: &str) -> Meta {
         serde_json::Value::Object(jetbrains),
     );
     meta
+}
+
+/// The whole `_meta` of a `session/fork` request: the AIR fork point and the
+/// instructions for the forked session side by side, `None` when it carries neither.
+pub fn fork_request_meta(air_message_id: Option<&str>, instructions: Option<&str>) -> Option<Meta> {
+    let mut meta = air_message_id.map(air_fork_point_meta).unwrap_or_default();
+    if let Some(instructions) = instructions {
+        let mut acp_stack = serde_json::Map::new();
+        acp_stack.insert(
+            FORK_INSTRUCTIONS_META_KEY.to_owned(),
+            serde_json::Value::String(instructions.to_owned()),
+        );
+        meta.insert(
+            ACP_STACK_META_KEY.to_owned(),
+            serde_json::Value::Object(acp_stack),
+        );
+    }
+    (!meta.is_empty()).then_some(meta)
 }
 
 /// Read back an AIR fork point, for tests.

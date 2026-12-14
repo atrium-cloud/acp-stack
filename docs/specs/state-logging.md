@@ -284,11 +284,12 @@ A fork child starts with the part of its parent's durable record that the fork h
 
 The child receives:
 
-- Events: the parent's conversation rows older than the fork point (all of them when the fork holds every prompt), in the parent's log order. They take the child's `seq` values 1 through n, and the child's own `session.forked` row follows them at n + 1.
+- Events: the parent's conversation rows older than the fork point (all of them when the fork holds every prompt), in the parent's log order. They take the child's `seq` values 1 through n, and the child's own `session.forked` row follows them at n + 1. The child's `metadata_json.fork.inherited_event_seq` holds n, `0` when it inherits none.
 - Conversation rows: `session.update` from both sources, `prompt.inference_failed`, `prompt.stalled`, `prompt.stall_resolved`, `prompt.errored`, `prompt.usage_reported`, `prompt.settled`, `session.cancel_requested`, `session.annotation`, `terminal.finished`, and the session-scoped ACP permission decisions (`permission.approved`, `permission.denied`, `permission.cancelled`, `permission.expired`). Every other session-scoped kind stays with the parent:
     - `session.created`, `session.loaded`, `session.resumed`, `session.available`, and `session.closed` track the parent session's own lifecycle.
     - `session.forked` and `session.fork.created_child` mark the parent's own place in fork lineage. The child writes its own `session.forked`.
     - `session.capability_ignored`, `mcp.session_attached`, and `mcp.session_skipped` record what the parent's create or attach provisioned. The fork writes the child's own `mcp.session_skipped` when it skips servers.
+    - `session.fork.instructions_skipped` is the child's own: a `warn` row written after its `session.forked` when the fork carried `instructions` the agent does not advertise taking. Its payload names the session and the missing `capability`, never the text.
     - `session.config_option_set` records a config change a client made on the parent through `POST /v1/sessions/{id}/config-options`. The child keeps that change's effect in the adapter's forked session and through the inherited `config_option_update` rows.
     - `usage.reported` and `tool.execute` are derived from `session.update` payloads the child already carries verbatim, so each usage report and shell run counts once, on the session that produced it.
     - `session.update` rows carrying a `subagent_update`, and `session.subagent_announced`, describe the parent's own subagents; the fork starts with none.

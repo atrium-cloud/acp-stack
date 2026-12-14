@@ -38,6 +38,14 @@ After a `provider-credential-set` apply whose providers differ from the ones the
 - An agent start needs no request: the process env is fresh.
 - The params carry key values. The request's `Debug` prints names only, and no log line, trace frame or event records them.
 
+### Fork Instructions (local extension)
+
+An adapter that takes instructions for a forked session advertises `agentCapabilities._meta.acpStack.forkInstructions` as an object at `initialize`.
+
+- A `POST /v1/sessions/{id}/fork` carrying `instructions` sends them on `session/fork` as `_meta.acpStack.forkInstructions`, a string, beside any `_meta.jetbrains.air.fork` point and any `cursorId`. The cursor's retry at the dialect's point carries them too.
+- The adapter decides how its agent receives them. The text lives only in that request: the child's prompt rows, events, and logs hold what the fork holds.
+- An adapter without the capability is forked without them, and the child records `session.fork.instructions_skipped`.
+
 ### Client capabilities
 
 The initialize request advertises the client capabilities `acp-stack` implements. Each flag is advertised only when its agent-to-client handlers exist, so the wire contract claims only support the runtime serves.
