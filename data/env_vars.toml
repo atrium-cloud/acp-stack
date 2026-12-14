@@ -8,7 +8,7 @@
 # [Kimi Code environment variables](https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/env-vars.html)
 # [Hermes Agent providers docs](https://hermes-agent.nousresearch.com/docs/integrations/providers)
 # [models.dev](https://models.dev/api.json)
-# Last updated on 2026-10-12
+# Last updated on 2026-12-14
 
 # Provider env vars
 
@@ -136,6 +136,12 @@ companion_env_vars = []
 optional_env_vars = []
 
 [[api_keys]]
+env_var = "TYPESAFE_API_KEY"
+provider_ids = ["typesafe"]
+companion_env_vars = []
+optional_env_vars = []
+
+[[api_keys]]
 env_var = "HF_TOKEN"
 provider_ids = ["huggingface"]
 companion_env_vars = []
@@ -179,14 +185,26 @@ companion_env_vars = []
 optional_env_vars = []
 
 [[api_keys]]
-env_var = "QWEN_TOKEN_PLAN_API_KEY"
-provider_ids = ["qwen-token-plan", "qwen-token-plan-individual"]
+env_var = "QWEN_TOKEN_PLAN_TEAM_API_KEY"
+provider_ids = ["qwen-token-plan"]
 companion_env_vars = []
 optional_env_vars = []
 
 [[api_keys]]
-env_var = "QWEN_TOKEN_PLAN_CN_API_KEY"
+env_var = "QWEN_TOKEN_PLAN_TEAM_CN_API_KEY"
 provider_ids = ["qwen-token-plan-cn"]
+companion_env_vars = []
+optional_env_vars = []
+
+[[api_keys]]
+env_var = "QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY"
+provider_ids = ["qwen-token-plan-individual"]
+companion_env_vars = []
+optional_env_vars = []
+
+[[api_keys]]
+env_var = "QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY"
+provider_ids = ["qwen-token-plan-individual-cn"]
 companion_env_vars = []
 optional_env_vars = []
 

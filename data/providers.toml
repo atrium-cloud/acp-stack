@@ -13,7 +13,7 @@
 # [Codex built-in model providers](https://github.com/openai/codex/blob/main/codex-rs/model-provider-info/src/lib.rs)
 # [Kimi Code provider definitions](https://github.com/MoonshotAI/kimi-code/blob/main/packages/agent-core-v2/src/provider-catalog/provider/provider-definition.ts)
 # [Kilo provider overlay](https://github.com/Kilo-Org/kilocode/blob/main/packages/opencode/src/provider/models.ts)
-# Last updated on 2026-11-16
+# Last updated on 2026-12-14
 #
 # A `[providers.claude_code]` sub-table carries Claude Code-specific headless
 # provisioning metadata (endpoint, model defaults, env). When the sub-table
@@ -259,6 +259,11 @@ name = "Radius"
 agents = ["pi"]
 
 [[providers]]
+id = ["typesafe"]
+name = "TypeSafe"
+agents = ["pi"]
+
+[[providers]]
 id = ["huggingface"]
 name = "Hugging Face"
 agents = ["pi", "opencode", "hermes", "kimi"]
@@ -386,17 +391,22 @@ opencode = "https://api.minimaxi.com/anthropic/v1"
 
 [[providers]]
 id = ["qwen-token-plan"]
-name = "Qwen Token Plan"
-agents = ["pi"]
-
-[[providers]]
-id = ["qwen-token-plan-individual"]
-name = "Qwen Token Plan (Individual)"
+name = "Qwen Token Plan Team"
 agents = ["pi"]
 
 [[providers]]
 id = ["qwen-token-plan-cn"]
-name = "Qwen Token Plan (China)"
+name = "Qwen Token Plan Team (China)"
+agents = ["pi"]
+
+[[providers]]
+id = ["qwen-token-plan-individual"]
+name = "Qwen Token Plan Individual"
+agents = ["pi"]
+
+[[providers]]
+id = ["qwen-token-plan-individual-cn"]
+name = "Qwen Token Plan Individual (China)"
 agents = ["pi"]
 
 [[providers]]
