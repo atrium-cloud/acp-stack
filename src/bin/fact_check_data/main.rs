@@ -32,7 +32,9 @@ const AMP_ACP_README_PATH: &str = "README.md";
 const OPENCODE_PROVIDER_DOC_URL: &str = "https://opencode.ai/docs/providers/";
 const GITHUB_API_BASE: &str = "https://api.github.com";
 const GITHUB_RAW_MEDIA_TYPE: &str = "application/vnd.github.raw";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+// Sized for models.dev's multi-megabyte api.json on a slow link.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(180);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const USER_AGENT: &str = concat!("acp-stack-fact-check/", env!("CARGO_PKG_VERSION"));
 
 fn main() -> ExitCode {
@@ -795,6 +797,7 @@ impl Http {
     fn new() -> Result<Self, Box<dyn Error>> {
         let client = reqwest::blocking::Client::builder()
             .timeout(REQUEST_TIMEOUT)
+            .connect_timeout(CONNECT_TIMEOUT)
             .user_agent(USER_AGENT)
             .build()?;
         let github_token = std::env::var("GITHUB_TOKEN")
@@ -814,11 +817,13 @@ impl Http {
             .get(url)
             .header("Accept", "application/json")
             .send()
-            .map_err(|source| format!("failed to GET {url}: {source}"))?
+            .map_err(|source| format!("failed to GET {url}: {}", error_chain(&source)))?
             .error_for_status()
             .map_err(|source| format!("GET {url} returned an error status: {source}"))?
             .json()
-            .map_err(|source| format!("failed to decode JSON from {url}: {source}").into())
+            .map_err(|source| {
+                format!("failed to decode JSON from {url}: {}", error_chain(&source)).into()
+            })
     }
 
     fn get_text(&self, url: &str) -> Result<String, Box<dyn Error>> {
@@ -846,11 +851,13 @@ impl Http {
     ) -> Result<String, Box<dyn Error>> {
         request
             .send()
-            .map_err(|source| format!("failed to GET {url}: {source}"))?
+            .map_err(|source| format!("failed to GET {url}: {}", error_chain(&source)))?
             .error_for_status()
             .map_err(|source| format!("GET {url} returned an error status: {source}"))?
             .text()
-            .map_err(|source| format!("failed to decode text from {url}: {source}").into())
+            .map_err(|source| {
+                format!("failed to decode text from {url}: {}", error_chain(&source)).into()
+            })
     }
 
     fn github_json<T>(&self, path: &str) -> Result<T, Box<dyn Error>>
@@ -867,12 +874,25 @@ impl Http {
         }
         request
             .send()
-            .map_err(|source| format!("failed to GET {url}: {source}"))?
+            .map_err(|source| format!("failed to GET {url}: {}", error_chain(&source)))?
             .error_for_status()
             .map_err(|source| format!("GET {url} returned an error status: {source}"))?
             .json()
-            .map_err(|source| format!("failed to decode JSON from {url}: {source}").into())
+            .map_err(|source| {
+                format!("failed to decode JSON from {url}: {}", error_chain(&source)).into()
+            })
     }
+}
+
+/// reqwest reports a body-read timeout or a serde error only in the source chain.
+fn error_chain(error: &dyn Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    message
 }
 
 #[derive(Default)]
