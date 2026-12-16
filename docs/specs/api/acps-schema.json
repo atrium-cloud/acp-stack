@@ -6803,6 +6803,13 @@
           "blank": {
             "type": "boolean",
             "description": "Whether the session is blank: created through `session/new` and never prompted.\nA session the ACP session-list sync imported, a fork, and a subagent are never blank."
+          },
+          "background_tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/response/BackgroundTaskResponse"
+            },
+            "description": "This session's own background tasks, newest first, at most 50."
           }
         },
         "required": [
@@ -6819,7 +6826,8 @@
           "change_seq",
           "event_seq",
           "subagent",
-          "blank"
+          "blank",
+          "background_tasks"
         ]
       },
       "IgnoredFeature": {
@@ -6906,6 +6914,63 @@
           "can_cancel"
         ],
         "description": "A subagent session's place in its tree and the agent's latest report on it."
+      },
+      "BackgroundTaskResponse": {
+        "type": "object",
+        "properties": {
+          "tool_call_id": {
+            "type": "string",
+            "description": "The call's ACP tool call id, also its terminal id."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cwd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "`running` until the process exits (`exited`), or until the agent process or the\nsession that held it ends (`lost`).",
+            "enum": [
+              "running",
+              "exited",
+              "lost"
+            ]
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Set once `exited`; `null` for a killed process or an unknown exit."
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tool_call_id",
+          "title",
+          "cwd",
+          "state",
+          "exit_code",
+          "started_at",
+          "ended_at"
+        ],
+        "description": "A shell call the agent moved to the background, seen live."
       },
       "SessionSnapshotResponse": {
         "type": "object",
@@ -7148,6 +7213,10 @@
           "feed_epoch": {
             "type": "string",
             "description": "The change-feed epoch the rows' `change_seq` values belong to, as on\n`GET /v1/sessions/-/changes`."
+          },
+          "running": {
+            "$ref": "#/$defs/response/RunningWorkResponse",
+            "description": "Work running now on the target's sessions, counted across all of them regardless of\nthe window, the limit, or a session's durable status."
           }
         },
         "required": [
@@ -7160,7 +7229,8 @@
           "active_count",
           "truncated",
           "sessions",
-          "feed_epoch"
+          "feed_epoch",
+          "running"
         ]
       },
       "SessionStatusSessionResponse": {
@@ -7356,6 +7426,41 @@
           "created_at",
           "updated_at",
           "session_id"
+        ]
+      },
+      "RunningWorkResponse": {
+        "type": "object",
+        "properties": {
+          "subagents": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Subagents whose agent last reported them `running` or `requires_action`."
+          },
+          "background_tasks": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Running background tasks of root sessions."
+          },
+          "subagent_background_tasks": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Running background tasks of subagent sessions."
+          },
+          "agent_turns": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "Turns agents started on their own, with no client prompt, still running."
+          }
+        },
+        "required": [
+          "subagents",
+          "background_tasks",
+          "subagent_background_tasks",
+          "agent_turns"
         ]
       },
       "SkillSourceAddResponse": {

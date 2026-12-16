@@ -41,6 +41,32 @@ pub(crate) struct SessionsStatusResponse {
     /// The change-feed epoch the rows' `change_seq` values belong to, as on
     /// `GET /v1/sessions/-/changes`.
     feed_epoch: String,
+    /// Work running now on the target's sessions, counted across all of them regardless of
+    /// the window, the limit, or a session's durable status.
+    running: RunningWorkResponse,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct RunningWorkResponse {
+    /// Subagents whose agent last reported them `running` or `requires_action`.
+    subagents: u64,
+    /// Running background tasks of root sessions.
+    background_tasks: u64,
+    /// Running background tasks of subagent sessions.
+    subagent_background_tasks: u64,
+    /// Turns agents started on their own, with no client prompt, still running.
+    agent_turns: u64,
+}
+
+impl From<RunningWorkRecord> for RunningWorkResponse {
+    fn from(record: RunningWorkRecord) -> Self {
+        Self {
+            subagents: record.subagents,
+            background_tasks: record.background_tasks,
+            subagent_background_tasks: record.subagent_background_tasks,
+            agent_turns: record.agent_turns,
+        }
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -161,6 +187,14 @@ fn derived_session_state(record: &SessionStatusRecord) -> &'static str {
     if let Some(subagent) = record.subagent.as_ref() {
         return subagent_state(subagent);
     }
+    let in_flight = record
+        .latest_prompt
+        .as_ref()
+        .is_some_and(|prompt| matches!(prompt.status.as_str(), "pending" | "running"));
+    // A client prompt ends an agent-started turn, so one in flight reads as itself.
+    if record.agent_turn && !in_flight {
+        return "working";
+    }
     let Some(prompt) = record.latest_prompt.as_ref() else {
         return "idle";
     };
@@ -235,15 +269,16 @@ pub(crate) async fn sessions_status_handler(
     let status_window_start = window_start_text.clone();
     let status_target_id = target.target_id.clone();
     let parent_session_id = params.parent_session_id.clone();
-    let mut rows = state
+    let (mut rows, running) = state
         .state
         .read(move |store| {
-            store.query_session_status_window(
+            let rows = store.query_session_status_window(
                 &status_window_start,
                 Some(&status_target_id),
                 parent_session_id.as_deref(),
                 query_limit,
-            )
+            )?;
+            Ok((rows, store.running_work(Some(&status_target_id))?))
         })
         .await?;
     let feed_epoch = state.state.feed_epoch().to_owned();
@@ -270,6 +305,7 @@ pub(crate) async fn sessions_status_handler(
         truncated,
         sessions,
         feed_epoch,
+        running: running.into(),
     }))
 }
 
@@ -332,6 +368,53 @@ mod tests {
                 state_current,
             };
             assert_eq!(subagent_state(&subagent), expected, "{state_json:?}");
+        }
+    }
+
+    #[test]
+    fn an_agent_turn_reads_working_until_a_client_prompt_is_in_flight() {
+        let session = |prompt_status: Option<&str>, agent_turn: bool| SessionStatusRecord {
+            id: "sess_root".to_owned(),
+            target_id: "target_a".to_owned(),
+            agent_session_id: "agent_root".to_owned(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            status: SESSION_STATUS_ACTIVE.to_owned(),
+            agent_id: "target_a".to_owned(),
+            cwd: "/work".to_owned(),
+            title: None,
+            last_activity_at: String::new(),
+            last_activity_from: String::new(),
+            latest_prompt: prompt_status.map(|status| crate::state::SessionStatusPromptRecord {
+                id: "prm_1".to_owned(),
+                created_at: String::new(),
+                updated_at: String::new(),
+                status: status.to_owned(),
+                stop_reason: Some("end_turn".to_owned()),
+                error_code: None,
+                error_message: None,
+                message_id: None,
+                message_id_acknowledged: false,
+            }),
+            pending_permission: None,
+            prompt_stream_started_at: None,
+            change_seq: 0,
+            event_seq: 0,
+            subagent: None,
+            agent_turn,
+        };
+        for (prompt_status, agent_turn, expected) in [
+            (Some("completed"), true, "working"),
+            (None, true, "working"),
+            (Some("pending"), true, "prompt_sent"),
+            (Some("completed"), false, "done"),
+        ] {
+            let record = session(prompt_status, agent_turn);
+            assert_eq!(
+                derived_session_state(&record),
+                expected,
+                "{prompt_status:?}"
+            );
         }
     }
 }

@@ -751,6 +751,7 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
     - The session object's `blank` is true for a session created through `POST /v1/sessions` that has no prompt yet, including one a later ACP session-list sync lists. A session the sync imported, a fork, and a subagent are never blank.
     - Each session carries `change_seq`, its position in the change feed, and `event_seq`, the `seq` of its newest event (`0` when it has none). The session object every `/v1/sessions` route returns carries both.
     - The session object's `subagent` is `null` except on a subagent session, where it is `{ parent_session_id, root_session_id, title, description, state, state_current, can_cancel }`. `state` is the ACP work state the agent last reported, verbatim. `state_current` tells whether the live agent connection reported it; agent restarts clear it. `can_cancel` is the agent's per-subagent `cancel` grant.
+    - The session object's `background_tasks` lists the shell calls the session's agent moved to the background, newest first, at most 50: `[{ tool_call_id, title, cwd, state, exit_code, started_at, ended_at }]`. `state` is `running`, `exited`, or `lost`; `exit_code` is set once `exited`, `null` for a killed process. A subagent's tasks sit on the subagent's own row. The table is described in [state-logging.md](../state-logging.md).
     - `feed_epoch` names the change-feed epoch the `change_seq` values belong to (see `GET /v1/sessions/-/changes`).
     - `agent_sync` is `{ attempted, status, upserted, updated, synced_at }`, reporting the ACP session-list sync. `attempted` is true when this request ran it. `upserted` counts rows the reported sync inserted, `updated` counts stored rows it changed, and `synced_at` is when it finished.
     - `status` is one of:
@@ -773,7 +774,9 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
     - A subagent row derives `state` from the work state its agent last reported: `running` is `working`, `requires_action` is `permission_required`, and `idle` maps its `stopReason` to `done` (`end_turn`), `cancelled`, `error`, `stopped` (any other reason), or `idle` (none). A state the live agent connection has not reported reads `unknown`.
     - `available` rows derive their `state` from activity like `active` rows do; the durable `status` field on the same row tells them apart.
     - A fork child's state starts from its own prompts: a new fork reports `idle` until it is first prompted.
+    - A session reads `working` while its agent runs a turn it started itself, bracketed by `session_info_update` `_meta.acpStack.agentTurn` `{ "state": "running" }` and `{ "state": "ended" }`, unless a client prompt is in flight. The turn also ends when a client prompt starts, the agent process ends, or the session closes or detaches.
     - Each row carries `change_seq` and `event_seq`, and the response carries `feed_epoch`, as on `GET /v1/sessions`.
+    - `running` is `{ subagents, background_tasks, subagent_background_tasks, agent_turns }`, the work running now on the target's sessions, counted across all of them whatever the window, `limit`, or durable `status`: subagents last reported `running` or `requires_action` by the live connection, running background tasks of root sessions and of subagents, and agent-started turns.
 - Notes: also exposed on the local Unix socket without bearer auth.
 
 ### `GET /v1/sessions/-/changes`

@@ -61,6 +61,15 @@ A `session_background_tasks` row is one shell tool call whose process the agent 
 - `state`: `running` from `started_at`, on the `tool_call_update` carrying `_meta.acpStack.backgrounded: true`, until `ended_at`: `exited` with `exit_code` (`null` for a kill or an unknown exit) on a later `_meta.terminal_exit`, or `lost` when startup reconcile, agent teardown, or the root's close or detach ends the process unreported.
 - A row never returns to `running`. Each change advances the session's `change_seq`. A root's delete removes its tree's rows.
 
+### Agent Turns Table
+
+Schema: `migrations/035_session_agent_turns.sqlite.sql` (and the `.postgres.sql` twin).
+
+A `session_agent_turns` row marks a turn the agent started on a session with no client prompt, from a live `session_info_update` carrying `_meta.acpStack.agentTurn` `{ "state": "running" }`, with `started_at`. The bracket stays out of the session's `agent_meta`.
+
+- The row goes on the matching `{ "state": "ended" }`, a client prompt on the session, startup reconcile, agent teardown, or the root's close or detach. A replayed bracket records nothing.
+- Each change advances the session's `change_seq`.
+
 ## Auth Keys Table
 
 `auth_keys` stores one verifier row per auth key kind: `session` and `admin`. Rows contain the verifier algorithm, salt, digest, and timestamps. Plaintext auth keys stay out of SQLite, config, and `secrets.age`; only verifier rows are persisted.

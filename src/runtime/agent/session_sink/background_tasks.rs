@@ -7,7 +7,6 @@ use agent_client_protocol::v1::schema::ToolCallStatus;
 use super::*;
 use crate::state::BackgroundTaskChange;
 
-const ACP_STACK_META_KEY: &str = "acpStack";
 const BACKGROUNDED_META_KEY: &str = "backgrounded";
 const TERMINAL_INFO_META_KEY: &str = "terminal_info";
 const TERMINAL_EXIT_META_KEY: &str = "terminal_exit";

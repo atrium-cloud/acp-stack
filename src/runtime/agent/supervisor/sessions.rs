@@ -716,6 +716,7 @@ impl AgentSupervisor {
                 store.update_session_status(&session_id, SESSION_STATUS_CLOSED)?;
                 let closed_subagents = store.close_subagent_sessions(&session_id)?;
                 store.lose_tree_background_tasks(&session_id)?;
+                store.end_tree_agent_turns(&session_id)?;
                 if let Err(error) = store.append_session_event(
                     &session_id,
                     "info",
@@ -779,6 +780,7 @@ impl AgentSupervisor {
                 // The adapter stops the session's processes as it closes it.
                 if closed {
                     store.lose_tree_background_tasks(&session_id)?;
+                    store.end_tree_agent_turns(&session_id)?;
                 }
                 let payload = json!({
                     "reason": SESSION_DETACHED_REASON,

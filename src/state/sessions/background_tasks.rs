@@ -113,12 +113,7 @@ impl StateStore {
     ) -> Result<bool> {
         let now = current_timestamp();
         let changed = self.persist_many_with_outbox("sessions", &now, |conn| {
-            let root_session_id: String = conn.query_row(
-                "SELECT COALESCE( \
-                     (SELECT root_session_id FROM session_subagents WHERE session_id = ?1), ?1)",
-                params![session_id],
-                |row| row.get(0),
-            )?;
+            let root_session_id = super::subagents::root_session_of(conn, session_id)?;
             if replaying_roots.contains(&root_session_id) {
                 return Ok(Vec::new());
             }

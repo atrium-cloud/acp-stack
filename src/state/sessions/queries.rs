@@ -226,7 +226,8 @@ pub(super) const SESSION_STATUS_WINDOW_SQL: &str = r#"
                    sa.session_id,
                    sa.state_json,
                    sa.state_current,
-                   pp.subject_id
+                   pp.subject_id,
+                   EXISTS (SELECT 1 FROM session_agent_turns t WHERE t.session_id = s.id)
             FROM sessions s
             JOIN window_sessions r ON r.session_id = s.id
             LEFT JOIN latest_prompts lp ON lp.session_id = s.id
@@ -697,10 +698,54 @@ impl StateStore {
                         }),
                         None => None,
                     },
+                    agent_turn: row.get(30)?,
                 })
             },
         )?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Counts of the work running now on one target's sessions, or with `None` on every
+    /// session, read straight from the rows that track it.
+    pub fn running_work(&self, target_id: Option<&str>) -> Result<RunningWorkRecord> {
+        let (subagents, background_tasks, subagent_background_tasks, agent_turns) =
+            self.connection().query_row(
+                r#"
+                WITH scoped AS (
+                    SELECT id FROM sessions WHERE ?1 IS NULL OR target_id = ?1
+                )
+                SELECT
+                    (SELECT COUNT(*) FROM session_subagents sa
+                     WHERE sa.session_id IN scoped
+                       AND sa.state_current = 1
+                       AND json_extract(sa.state_json, '$.state') IN ('running', 'requires_action')),
+                    (SELECT COUNT(*) FROM session_background_tasks t
+                     WHERE t.session_id IN scoped AND t.state = ?2
+                       AND t.session_id = t.root_session_id),
+                    (SELECT COUNT(*) FROM session_background_tasks t
+                     WHERE t.session_id IN scoped AND t.state = ?2
+                       AND t.session_id <> t.root_session_id),
+                    (SELECT COUNT(*) FROM session_agent_turns a WHERE a.session_id IN scoped)
+                "#,
+                params![
+                    target_id,
+                    super::background_tasks::BACKGROUND_TASK_STATE_RUNNING
+                ],
+                |row| {
+                    Ok((
+                        sequence_column(row, 0)?,
+                        sequence_column(row, 1)?,
+                        sequence_column(row, 2)?,
+                        sequence_column(row, 3)?,
+                    ))
+                },
+            )?;
+        Ok(RunningWorkRecord {
+            subagents,
+            background_tasks,
+            subagent_background_tasks,
+            agent_turns,
+        })
     }
 
     pub fn query_restart_blockers(
@@ -1237,7 +1282,7 @@ impl StateStore {
     ///
     /// The same scope's subagents lose their current state and cancel grant,
     /// both of which held only for the connection that ended, and its running
-    /// background tasks end `lost`, since their processes ended with it.
+    /// background tasks end `lost` and agent turns end, since their processes ended with it.
     pub fn reconcile_orphaned_sessions(&self, target_id: Option<&str>) -> Result<Vec<String>> {
         const SQL: &str = r#"
             UPDATE sessions
@@ -1269,11 +1314,15 @@ impl StateStore {
                     statement.query_map(params![target_id], |row| row.get::<_, String>(0))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             };
-            // Bumps the change of each session it touches itself.
+            // Both bump the change of each session they touch themselves.
             super::background_tasks::lose_background_tasks(
                 conn,
                 super::background_tasks::LostBackgroundTasks::Target(target_id),
                 &now,
+            )?;
+            super::agent_turns::end_agent_turns(
+                conn,
+                super::agent_turns::EndedAgentTurns::Target(target_id),
             )?;
             for id in ids.iter().chain(&subagent_ids) {
                 bump_session_change(conn, id)?;
@@ -1604,6 +1653,52 @@ mod tests {
             ])
             .expect("blank ids");
         assert_eq!(blank, HashSet::from(["sess_created".to_owned()]));
+    }
+
+    #[test]
+    fn running_work_counts_each_kind_on_its_target() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = migrated_store(&dir);
+        create_session(&store, "sess_root", "{}");
+        let patch = SubagentPatch {
+            agent_session_id: "agent_child".to_owned(),
+            title: FieldPatch::Keep,
+            description: FieldPatch::Keep,
+            state_json: FieldPatch::Set(r#"{"state":"running"}"#.to_owned()),
+            cancel_granted: None,
+        };
+        let child = match store.record_subagent_update("sess_root", "{}", patch, &[]) {
+            Ok(SubagentApplied::Announced {
+                child_session_id, ..
+            }) => child_session_id,
+            other => panic!("expected an announcement, got {other:?}"),
+        };
+        let started = BackgroundTaskChange::Started {
+            tool_call_id: "call_1".to_owned(),
+            title: None,
+            cwd: None,
+        };
+        for session_id in ["sess_root", child.as_str()] {
+            store
+                .record_background_task_change(session_id, &started, &[])
+                .expect("task");
+        }
+        store
+            .record_agent_turn("sess_root", AgentTurnChange::Running, &[])
+            .expect("turn");
+
+        let expected = RunningWorkRecord {
+            subagents: 1,
+            background_tasks: 1,
+            subagent_background_tasks: 1,
+            agent_turns: 1,
+        };
+        assert_eq!(
+            store.running_work(Some(BLANK_TEST_TARGET)).expect("read"),
+            expected
+        );
+        let other_target = store.running_work(Some("target_b")).expect("read");
+        assert_eq!(other_target, RunningWorkRecord::default());
     }
 
     #[test]

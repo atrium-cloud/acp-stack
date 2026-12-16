@@ -216,6 +216,11 @@ impl StateStore {
                     row.message_id,
                 ],
             )?;
+            // A client prompt ends any turn the agent started itself.
+            super::agent_turns::end_agent_turns(
+                conn,
+                super::agent_turns::EndedAgentTurns::Session(&row.session_id),
+            )?;
             bump_session_change(conn, &row.session_id)
         })?;
         Ok(row)

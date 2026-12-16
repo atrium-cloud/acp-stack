@@ -48,13 +48,14 @@ pub(crate) async fn sessions_get_handler(
     Path(id): Path<String>,
     Query(params): Query<SessionsTargetParams>,
 ) -> std::result::Result<ApiSuccess<SessionResponse>, StackError> {
-    let (record, subagent, blank) = state
+    let (record, subagent, blank, background_tasks) = state
         .state
         .read(move |store| {
             Ok((
                 store.require_live_session(&id)?,
                 store.get_subagent(&id)?,
                 store.is_session_blank(&id)?,
+                store.session_background_tasks(&id)?,
             ))
         })
         .await?;
@@ -70,7 +71,9 @@ pub(crate) async fn sessions_get_handler(
         });
     }
     Ok(ApiSuccess::new(
-        SessionResponse::new(record, blank).with_subagent(subagent),
+        SessionResponse::new(record, blank)
+            .with_subagent(subagent)
+            .with_background_tasks(background_tasks),
     ))
 }
 
@@ -108,8 +111,9 @@ pub(crate) async fn sessions_load_handler(
         )
         .await?;
     persist_mcp_attached(&state, &mut outcome).await;
-    let blank = session_is_blank(&state, &id).await?;
-    Ok(ApiSuccess::new(SessionResponse::attached(outcome, blank)))
+    let (blank, tasks) = session_row_details(&state, &id).await?;
+    let response = SessionResponse::attached(outcome, blank).with_background_tasks(tasks);
+    Ok(ApiSuccess::new(response))
 }
 
 pub(crate) async fn sessions_resume_handler(
@@ -136,8 +140,9 @@ pub(crate) async fn sessions_resume_handler(
         )
         .await?;
     persist_mcp_attached(&state, &mut outcome).await;
-    let blank = session_is_blank(&state, &id).await?;
-    Ok(ApiSuccess::new(SessionResponse::attached(outcome, blank)))
+    let (blank, tasks) = session_row_details(&state, &id).await?;
+    let response = SessionResponse::attached(outcome, blank).with_background_tasks(tasks);
+    Ok(ApiSuccess::new(response))
 }
 
 #[derive(Deserialize, Default, schemars::JsonSchema)]

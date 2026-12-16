@@ -80,7 +80,7 @@ pub(crate) async fn sessions_list_handler(
         target.supervisor.last_listed_sessions_sync().await
     };
     let list_target_id = target.target_id.clone();
-    let (sessions, mut subagents, blank_ids) = state
+    let (sessions, mut subagents, blank_ids, mut background_tasks) = state
         .state
         .read(move |store| {
             let bounds = store.session_update_bounds()?;
@@ -104,7 +104,8 @@ pub(crate) async fn sessions_list_handler(
             } else {
                 store.blank_session_ids(&ids)?
             };
-            Ok((sessions, subagents, blank_ids))
+            let background_tasks = store.background_tasks_of(&ids)?;
+            Ok((sessions, subagents, blank_ids, background_tasks))
         })
         .await?;
     let feed_epoch = state.state.feed_epoch().to_owned();
@@ -114,7 +115,10 @@ pub(crate) async fn sessions_list_handler(
             .map(|session| {
                 let subagent = subagents.remove(&session.id);
                 let blank = blank_ids.contains(&session.id);
-                SessionResponse::new(session, blank).with_subagent(subagent)
+                let tasks = background_tasks.remove(&session.id).unwrap_or_default();
+                SessionResponse::new(session, blank)
+                    .with_subagent(subagent)
+                    .with_background_tasks(tasks)
             })
             .collect(),
         agent_sync: agent_sync.into(),

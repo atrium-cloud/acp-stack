@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use agent_client_protocol::schema::MaybeUndefined;
 use agent_client_protocol::v1::schema::{
-    AvailableCommandInput, ContentChunk, CursorAnchor, CursorAnchorPosition, CursorUpdate,
+    AvailableCommandInput, ContentChunk, CursorAnchor, CursorAnchorPosition, CursorUpdate, Meta,
     SessionUpdate, SubagentUpdate,
 };
 use tokio::sync::{Mutex as TokioMutex, oneshot};
@@ -15,8 +15,9 @@ use tokio::task::JoinHandle;
 
 use crate::runtime::agent::session_changes::SessionChangesHandle;
 use crate::state::{
-    BackgroundTaskChange, EVENT_KIND_SESSION_UPDATE, FieldPatch, MAX_SESSION_AVAILABLE_COMMANDS,
-    SessionAvailableCommand, StateHandle, StateStore, SubagentApplied, SubagentPatch,
+    AgentTurnChange, BackgroundTaskChange, EVENT_KIND_SESSION_UPDATE, FieldPatch,
+    MAX_SESSION_AVAILABLE_COMMANDS, SessionAvailableCommand, StateHandle, StateStore,
+    SubagentApplied, SubagentPatch,
 };
 use background_tasks::OpenShellCalls;
 
@@ -268,6 +269,15 @@ struct LocalSessionIds {
 /// delay and an out-of-order log row rather than a hung request.
 const SESSION_EVENT_DRAIN_BUDGET: Duration = Duration::from_secs(5);
 
+/// `_meta` namespace of acp-stack's protocol extensions.
+const ACP_STACK_META_KEY: &str = "acpStack";
+/// `_meta.acpStack` key of a `session_info_update` bracketing a turn the agent started itself,
+/// `{ "state": "running" | "ended" }`.
+const AGENT_TURN_META_KEY: &str = "agentTurn";
+const AGENT_TURN_STATE_KEY: &str = "state";
+const AGENT_TURN_RUNNING: &str = "running";
+const AGENT_TURN_ENDED: &str = "ended";
+
 /// `sessionUpdate` tags of the updates projected onto the session row.
 const SESSION_INFO_UPDATE_KIND: &str = "session_info_update";
 const AVAILABLE_COMMANDS_UPDATE_KIND: &str = "available_commands_update";
@@ -284,7 +294,14 @@ struct SessionEventRow {
     session_id: String,
     kind: String,
     payload_json: String,
+    projections: RowProjections,
+}
+
+/// What a live update records beyond its row.
+#[derive(Default)]
+struct RowProjections {
     background_task: Option<BackgroundTaskChange>,
+    agent_turn: Option<AgentTurnChange>,
     /// Local ids of the roots replaying history, set only beside a projection.
     replaying_roots: Vec<String>,
 }
@@ -412,7 +429,47 @@ fn project_session_info_update(
         MaybeUndefined::Null => Some(None),
         MaybeUndefined::Value(value) => Some(Some(value.as_str())),
     };
-    store.update_session_info(session_id, title, agent_updated_at, info.meta.as_ref())
+    let agent_meta = info.meta.as_ref().and_then(meta_without_agent_turn);
+    // An agent-turn bracket alone describes the turn, not the session.
+    if info.meta.is_some() && agent_meta.is_none() && title.is_none() && agent_updated_at.is_none()
+    {
+        return Ok(());
+    }
+    store.update_session_info(session_id, title, agent_updated_at, agent_meta.as_ref())
+}
+
+/// `meta` without its agent-turn bracket; `None` once nothing else is left.
+fn meta_without_agent_turn(meta: &Meta) -> Option<Meta> {
+    let mut meta = meta.clone();
+    if let Some(serde_json::Value::Object(acp_stack)) = meta.get_mut(ACP_STACK_META_KEY) {
+        acp_stack.remove(AGENT_TURN_META_KEY);
+        if acp_stack.is_empty() {
+            meta.remove(ACP_STACK_META_KEY);
+        }
+    }
+    (!meta.is_empty()).then_some(meta)
+}
+
+/// The agent-turn bracket a `session_info_update` carries.
+fn agent_turn_change(update: &SessionUpdate) -> Option<AgentTurnChange> {
+    let SessionUpdate::SessionInfoUpdate(info) = update else {
+        return None;
+    };
+    let state = info
+        .meta
+        .as_ref()?
+        .get(ACP_STACK_META_KEY)?
+        .get(AGENT_TURN_META_KEY)?
+        .get(AGENT_TURN_STATE_KEY)?
+        .as_str()?;
+    match state {
+        AGENT_TURN_RUNNING => Some(AgentTurnChange::Running),
+        AGENT_TURN_ENDED => Some(AgentTurnChange::Ended),
+        other => {
+            tracing::warn!(state = other, "ignoring an unknown ACP agent turn state");
+            None
+        }
+    }
 }
 
 /// Project an ACP `available_commands_update`; latest-wins, and an empty list
@@ -676,14 +733,28 @@ fn persist_session_row(
             "failed to persist usage.reported event"
         );
     }
-    if let Some(change) = &row.background_task
-        && let Err(err) =
-            store.record_background_task_change(&row.session_id, change, &row.replaying_roots)
+    let projections = &row.projections;
+    if let Some(change) = &projections.background_task
+        && let Err(err) = store.record_background_task_change(
+            &row.session_id,
+            change,
+            &projections.replaying_roots,
+        )
     {
         tracing::warn!(
             error = %err,
             session_id = %row.session_id,
             "failed to record an ACP background task change"
+        );
+    }
+    if let Some(change) = projections.agent_turn
+        && let Err(err) =
+            store.record_agent_turn(&row.session_id, change, &projections.replaying_roots)
+    {
+        tracing::warn!(
+            error = %err,
+            session_id = %row.session_id,
+            "failed to record an ACP agent turn"
         );
     }
     if let Some(execute) = extract_execute_tool_call(&row.session_id, payload)
@@ -747,8 +818,7 @@ impl StateStoreSessionSink {
         agent_session_id: &str,
         kind: &str,
         payload_json: &str,
-        background_task: Option<BackgroundTaskChange>,
-        replaying_roots: Vec<String>,
+        projections: RowProjections,
     ) {
         let Some(session_id) = self.local_session_id(agent_session_id).await else {
             return;
@@ -771,8 +841,7 @@ impl StateStoreSessionSink {
                 session_id,
                 kind: kind.to_owned(),
                 payload_json: payload_json.to_owned(),
-                background_task,
-                replaying_roots,
+                projections,
             }))
             .await
         {
@@ -1058,7 +1127,12 @@ impl SessionEventSink for StateStoreSessionSink {
         kind: &'a str,
         payload_json: &'a str,
     ) -> futures::future::BoxFuture<'a, ()> {
-        Box::pin(self.queue_row(agent_session_id, kind, payload_json, None, Vec::new()))
+        Box::pin(self.queue_row(
+            agent_session_id,
+            kind,
+            payload_json,
+            RowProjections::default(),
+        ))
     }
 
     fn append_session_update<'a>(
@@ -1069,22 +1143,23 @@ impl SessionEventSink for StateStoreSessionSink {
         replaying: &'a [String],
     ) -> futures::future::BoxFuture<'a, ()> {
         Box::pin(async move {
-            let background_task = self
-                .open_shell_calls
-                .lock()
-                .await
-                .background_task_change(agent_session_id, update);
-            let replaying_roots = if background_task.is_some() {
-                self.replaying_root_ids(replaying).await
-            } else {
-                Vec::new()
+            let mut projections = RowProjections {
+                background_task: self
+                    .open_shell_calls
+                    .lock()
+                    .await
+                    .background_task_change(agent_session_id, update),
+                agent_turn: agent_turn_change(update),
+                replaying_roots: Vec::new(),
             };
+            if projections.background_task.is_some() || projections.agent_turn.is_some() {
+                projections.replaying_roots = self.replaying_root_ids(replaying).await;
+            }
             self.queue_row(
                 agent_session_id,
                 EVENT_KIND_SESSION_UPDATE,
                 payload_json,
-                background_task,
-                replaying_roots,
+                projections,
             )
             .await;
         })

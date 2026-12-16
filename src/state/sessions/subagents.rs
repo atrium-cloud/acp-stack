@@ -134,6 +134,16 @@ fn subagent_on(conn: &rusqlite::Connection, session_id: &str) -> Result<Option<S
         .optional()?)
 }
 
+/// The root of the tree `session_id` belongs to: its own id unless it is a subagent.
+pub(super) fn root_session_of(conn: &rusqlite::Connection, session_id: &str) -> Result<String> {
+    Ok(conn.query_row(
+        "SELECT COALESCE( \
+             (SELECT root_session_id FROM session_subagents WHERE session_id = ?1), ?1)",
+        params![session_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// Ids of every subagent in the tree `root_session_id` heads.
 pub(super) fn subagent_ids_of_root(
     conn: &rusqlite::Connection,

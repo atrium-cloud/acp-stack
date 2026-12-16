@@ -14,12 +14,12 @@ use crate::runtime::agent::session_changes::SessionChangesSnapshot;
 use crate::runtime::agent::supervisor::parse_prompt_blocks;
 use crate::runtime::agent::supervisor::{SessionListSyncResult, resolve_session_cwd};
 use crate::state::{
-    DEFAULT_SESSION_ACTIVITY_THRESHOLD, DEFAULT_SESSION_STATUS_WINDOW,
+    BackgroundTaskRecord, DEFAULT_SESSION_ACTIVITY_THRESHOLD, DEFAULT_SESSION_STATUS_WINDOW,
     MAX_SESSION_STATUS_WINDOW_SECS, MIN_SESSION_STATUS_WINDOW_SECS, PromptRecord,
-    SESSION_METADATA_AVAILABLE_COMMANDS, SESSION_METADATA_AVAILABLE_COMMANDS_UPDATED_AT,
-    SESSION_STATUS_ACTIVE, SESSION_STATUS_CLOSED, SessionAvailableCommand, SessionEventCursor,
-    SessionRecord, SessionStatusRecord, SessionTree, SessionUpdateBounds, SubagentRecord,
-    SubagentStatusRecord,
+    RunningWorkRecord, SESSION_METADATA_AVAILABLE_COMMANDS,
+    SESSION_METADATA_AVAILABLE_COMMANDS_UPDATED_AT, SESSION_STATUS_ACTIVE, SESSION_STATUS_CLOSED,
+    SessionAvailableCommand, SessionEventCursor, SessionRecord, SessionStatusRecord, SessionTree,
+    SessionUpdateBounds, SubagentRecord, SubagentStatusRecord,
 };
 
 pub(crate) mod commands;
@@ -85,6 +85,39 @@ pub(crate) struct SessionResponse {
     /// Whether the session is blank: created through `session/new` and never prompted.
     /// A session the ACP session-list sync imported, a fork, and a subagent are never blank.
     blank: bool,
+    /// This session's own background tasks, newest first, at most 50.
+    background_tasks: Vec<BackgroundTaskResponse>,
+}
+
+/// A shell call the agent moved to the background, seen live.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct BackgroundTaskResponse {
+    /// The call's ACP tool call id, also its terminal id.
+    tool_call_id: String,
+    title: Option<String>,
+    cwd: Option<String>,
+    /// `running` until the process exits (`exited`), or until the agent process or the
+    /// session that held it ends (`lost`).
+    #[schemars(extend("enum" = ["running", "exited", "lost"]))]
+    state: String,
+    /// Set once `exited`; `null` for a killed process or an unknown exit.
+    exit_code: Option<i64>,
+    started_at: String,
+    ended_at: Option<String>,
+}
+
+impl From<BackgroundTaskRecord> for BackgroundTaskResponse {
+    fn from(record: BackgroundTaskRecord) -> Self {
+        Self {
+            tool_call_id: record.tool_call_id,
+            title: record.title,
+            cwd: record.cwd,
+            state: record.state,
+            exit_code: record.exit_code,
+            started_at: record.started_at,
+            ended_at: record.ended_at,
+        }
+    }
 }
 
 /// A subagent session's place in its tree and the agent's latest report on it.
@@ -143,6 +176,7 @@ impl SessionResponse {
             ignored: Vec::new(),
             subagent: None,
             blank,
+            background_tasks: Vec::new(),
         }
     }
 
@@ -159,14 +193,31 @@ impl SessionResponse {
         self.subagent = subagent.map(SubagentResponse::from);
         self
     }
+
+    fn with_background_tasks(mut self, tasks: Vec<BackgroundTaskRecord>) -> Self {
+        self.background_tasks = tasks
+            .into_iter()
+            .map(BackgroundTaskResponse::from)
+            .collect();
+        self
+    }
 }
 
-/// Whether one session is blank, for the routes that return a single session row.
-async fn session_is_blank(state: &AppState, session_id: &str) -> Result<bool> {
+/// Whether one session is blank, and its background tasks, for the routes that return a
+/// single session row.
+async fn session_row_details(
+    state: &AppState,
+    session_id: &str,
+) -> Result<(bool, Vec<BackgroundTaskRecord>)> {
     let session_id = session_id.to_owned();
     state
         .state
-        .read(move |store| store.is_session_blank(&session_id))
+        .read(move |store| {
+            Ok((
+                store.is_session_blank(&session_id)?,
+                store.session_background_tasks(&session_id)?,
+            ))
+        })
         .await
 }
 

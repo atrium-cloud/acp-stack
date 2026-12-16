@@ -35,6 +35,7 @@ const MIGRATED_TABLES: &[(&str, i64)] = &[
     ("session_subagents", 30),
     ("session_pending_deletes", 33),
     ("session_background_tasks", 34),
+    ("session_agent_turns", 35),
 ];
 
 const MANIFEST_TOML: &str = include_str!("../../migrations/manifest.toml");
@@ -326,6 +327,14 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         postgres_file: "034_session_background_tasks.postgres.sql",
         sqlite: include_str!("../../migrations/034_session_background_tasks.sqlite.sql"),
         postgres: include_str!("../../migrations/034_session_background_tasks.postgres.sql"),
+    },
+    Migration {
+        id: 35,
+        name: "session_agent_turns",
+        sqlite_file: "035_session_agent_turns.sqlite.sql",
+        postgres_file: "035_session_agent_turns.postgres.sql",
+        sqlite: include_str!("../../migrations/035_session_agent_turns.sqlite.sql"),
+        postgres: include_str!("../../migrations/035_session_agent_turns.postgres.sql"),
     },
 ];
 

@@ -68,7 +68,9 @@ pub use security::{
     SecurityFindingRow, SecurityRunFilter, SecurityRunRecord,
 };
 pub use security_category::SecurityCategory;
-pub use sessions::{BackgroundTaskChange, BackgroundTaskRecord};
+pub use sessions::{
+    AgentTurnChange, BackgroundTaskChange, BackgroundTaskRecord, RunningWorkRecord,
+};
 pub use sessions::{
     DEFAULT_SESSION_ACTIVITY_THRESHOLD, DEFAULT_SESSION_STATUS_WINDOW,
     EVENT_KIND_MCP_SESSION_SKIPPED, EVENT_KIND_PERMISSION_APPROVED,

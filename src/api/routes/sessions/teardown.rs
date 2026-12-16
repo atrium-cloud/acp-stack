@@ -43,8 +43,9 @@ pub(crate) async fn sessions_close_handler(
         )
         .await;
     }
-    let blank = session_is_blank(&state, &id).await?;
-    Ok(ApiSuccess::new(SessionResponse::new(record, blank)))
+    let (blank, tasks) = session_row_details(&state, &id).await?;
+    let response = SessionResponse::new(record, blank).with_background_tasks(tasks);
+    Ok(ApiSuccess::new(response))
 }
 
 pub(crate) async fn sessions_detach_handler(
@@ -62,8 +63,9 @@ pub(crate) async fn sessions_detach_handler(
         )
         .await;
     }
-    let blank = session_is_blank(&state, &id).await?;
-    Ok(ApiSuccess::new(SessionResponse::new(record, blank)))
+    let (blank, tasks) = session_row_details(&state, &id).await?;
+    let response = SessionResponse::new(record, blank).with_background_tasks(tasks);
+    Ok(ApiSuccess::new(response))
 }
 
 #[derive(Serialize, schemars::JsonSchema)]

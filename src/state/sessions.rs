@@ -14,6 +14,7 @@ use super::records::{LogOrder, SessionFilter, SessionTree};
 use super::rows::{sequence_column, sequence_param, validate_json_payload};
 use super::sink_outbox;
 
+mod agent_turns;
 mod background_tasks;
 mod changes;
 mod events;
@@ -22,6 +23,7 @@ mod prompts;
 mod queries;
 mod subagents;
 
+pub use agent_turns::AgentTurnChange;
 pub use background_tasks::{BackgroundTaskChange, BackgroundTaskRecord};
 pub use changes::{SessionChangeRecord, SessionChangesPage};
 pub use events::SessionEventCursor;
@@ -194,6 +196,18 @@ pub struct SessionStatusRecord {
     pub event_seq: u64,
     /// The agent's work state for a subagent session; `None` for any other session.
     pub subagent: Option<SubagentStatusRecord>,
+    /// The agent runs a turn it started itself on this session.
+    pub agent_turn: bool,
+}
+
+/// Work running now: subagents reported `running` or `requires_action`, background tasks of
+/// root sessions and of subagents, and agent-started turns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunningWorkRecord {
+    pub subagents: u64,
+    pub background_tasks: u64,
+    pub subagent_background_tasks: u64,
+    pub agent_turns: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

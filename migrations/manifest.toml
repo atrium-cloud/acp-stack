@@ -201,3 +201,9 @@ id = 34
 name = "session_background_tasks"
 sqlite_file = "034_session_background_tasks.sqlite.sql"
 postgres_file = "034_session_background_tasks.postgres.sql"
+
+[[migration]]
+id = 35
+name = "session_agent_turns"
+sqlite_file = "035_session_agent_turns.sqlite.sql"
+postgres_file = "035_session_agent_turns.postgres.sql"
