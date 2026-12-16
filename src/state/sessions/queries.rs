@@ -32,13 +32,15 @@ fn blank_session_predicate() -> String {
 /// `query_session_status_window`'s statement, kept apart so its query plan is testable.
 /// ?1 window start, ?2 user actor, ?3 agent actor, ?4 ACP event source, ?5 target id or
 /// NULL, ?6 row limit, ?7 the demotion event kind, ?8 the parent whose subagents to read,
-/// or NULL for the sessions that are no subagent's, ?9 the prompt settle event kind.
+/// or NULL for the sessions that are no subagent's, ?9 the prompt settle event kind, ?10
+/// true to read every session, root and subagent alike, in place of ?8's choice.
 pub(super) const SESSION_STATUS_WINDOW_SQL: &str = r#"
             WITH scoped_sessions AS (
                 SELECT id, updated_at
                 FROM sessions
                 WHERE (?5 IS NULL OR target_id = ?5)
                   AND CASE
+                      WHEN ?10 THEN 1
                       WHEN ?8 IS NULL THEN NOT EXISTS (
                           SELECT 1 FROM session_subagents sa WHERE sa.session_id = sessions.id
                       )
@@ -626,15 +628,19 @@ impl StateStore {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Status rows of the sessions active since `since`: the direct subagents of
-    /// `parent_session_id`, or with `None` the sessions that are no subagent's.
+    /// Status rows of the sessions of `tree` active since `since`.
     pub fn query_session_status_window(
         &self,
         since: &str,
         target_id: Option<&str>,
-        parent_session_id: Option<&str>,
+        tree: SessionTree<'_>,
         limit: u32,
     ) -> Result<Vec<SessionStatusRecord>> {
+        let (every_session, parent_session_id) = match tree {
+            SessionTree::All => (true, None),
+            SessionTree::Roots => (false, None),
+            SessionTree::ChildrenOf(parent_session_id) => (false, Some(parent_session_id)),
+        };
         let mut statement = self.connection().prepare(SESSION_STATUS_WINDOW_SQL)?;
         let rows = statement.query_map(
             params![
@@ -647,6 +653,7 @@ impl StateStore {
                 EVENT_KIND_SESSION_AVAILABLE,
                 parent_session_id,
                 EVENT_KIND_PROMPT_SETTLED,
+                every_session,
             ],
             |row| {
                 let prompt_id: Option<String> = row.get(11)?;
@@ -1503,7 +1510,11 @@ mod tests {
     fn the_status_window_seeks_events_and_prompts_per_session() {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = migrated_store(&dir);
-        for (target_id, parent_session_id) in [(None, None), (Some("codex"), Some("sess_root"))] {
+        for (target_id, parent_session_id, every_session) in [
+            (None, None, false),
+            (Some("codex"), Some("sess_root"), false),
+            (None, None, true),
+        ] {
             let plan = query_plan(
                 &store,
                 SESSION_STATUS_WINDOW_SQL,
@@ -1517,6 +1528,7 @@ mod tests {
                     EVENT_KIND_SESSION_AVAILABLE,
                     parent_session_id,
                     EVENT_KIND_PROMPT_SETTLED,
+                    every_session,
                 ],
             );
             for step in &plan {

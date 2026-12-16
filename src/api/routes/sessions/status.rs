@@ -13,6 +13,9 @@ pub(crate) struct SessionsStatusParams {
     /// Read the direct subagents of this session instead of the sessions that are
     /// no subagent's.
     parent_session_id: Option<String>,
+    /// Read every session, subagents among the roots; refused beside `parent_session_id`.
+    #[serde(default)]
+    include_subagents: bool,
 }
 
 fn default_session_status_threshold() -> String {
@@ -269,13 +272,14 @@ pub(crate) async fn sessions_status_handler(
     let status_window_start = window_start_text.clone();
     let status_target_id = target.target_id.clone();
     let parent_session_id = params.parent_session_id.clone();
+    let include_subagents = params.include_subagents;
     let (mut rows, running) = state
         .state
         .read(move |store| {
             let rows = store.query_session_status_window(
                 &status_window_start,
                 Some(&status_target_id),
-                parent_session_id.as_deref(),
+                requested_session_tree(parent_session_id.as_deref(), include_subagents)?,
                 query_limit,
             )?;
             Ok((rows, store.running_work(Some(&status_target_id))?))

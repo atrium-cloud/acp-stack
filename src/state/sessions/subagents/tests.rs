@@ -340,7 +340,7 @@ fn a_state_patch_keeps_its_child_in_the_status_window() {
         .expect("patch recorded");
 
     let window = store
-        .query_session_status_window(since, None, Some("sess_root"), 10)
+        .query_session_status_window(since, None, SessionTree::ChildrenOf("sess_root"), 10)
         .expect("status window");
     assert_eq!(
         window
@@ -349,6 +349,17 @@ fn a_state_patch_keeps_its_child_in_the_status_window() {
             .collect::<Vec<_>>(),
         [child.as_str()]
     );
+    let every_session = store
+        .query_session_status_window(since, None, SessionTree::All, 10)
+        .expect("status window");
+    let mut ids: Vec<&str> = every_session
+        .iter()
+        .map(|record| record.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    let mut expected = ["sess_root", child.as_str()];
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
 }
 
 #[test]

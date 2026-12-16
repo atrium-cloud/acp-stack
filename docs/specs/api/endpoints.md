@@ -746,7 +746,7 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
 ### `GET /v1/sessions`
 
 - Tier: `session`
-- Request: filters accept `limit`, time bounds, and range values. Duration suffixes such as `30m`, `12h`, `60d`, `8w`, `6mo`, and `1y` are interpreted relative to request time. `sync=true` runs the ACP session-list sync before reading. `parent_session_id=<id>` lists that session's direct subagents; without it the list holds root sessions only. `exclude_blank=true` leaves blank sessions out of the list before `limit` applies.
+- Request: filters accept `limit`, time bounds, and range values. Duration suffixes such as `30m`, `12h`, `60d`, `8w`, `6mo`, and `1y` are interpreted relative to request time. `sync=true` runs the ACP session-list sync before reading. `parent_session_id=<id>` lists that session's direct subagents; without it the list holds root sessions only. `include_subagents=true` lists every session, subagents beside the roots; with `parent_session_id` it is `400 request.invalid_param`. `exclude_blank=true` leaves blank sessions out of the list before `limit` applies.
 - Response: `{ sessions, agent_sync, feed_epoch }`.
     - The session object's `blank` is true for a session created through `POST /v1/sessions` that has no prompt yet, including one a later ACP session-list sync lists. A session the sync imported, a fork, and a subagent are never blank.
     - Each session carries `change_seq`, its position in the change feed, and `event_seq`, the `seq` of its newest event (`0` when it has none). The session object every `/v1/sessions` route returns carries both.
@@ -767,7 +767,7 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
 ### `GET /v1/sessions/-/status`
 
 - Tier: `session`
-- Request: `window=<duration>` from `1m` through `999h`. Defaults to a rolling `8h` activity window. `parent_session_id=<id>` reads that session's direct subagents; without it the rows are root sessions only.
+- Request: `window=<duration>` from `1m` through `999h`. Defaults to a rolling `8h` activity window. `parent_session_id=<id>` reads that session's direct subagents; without it the rows are root sessions only. `include_subagents=true` reads every session, subagents beside the roots, and is refused with `parent_session_id` as on `GET /v1/sessions`.
 - Response: compact windowed session turn status. Each row includes a derived `state`: `idle`, `prompt_sent`, `working`, `permission_required`, `done`, `stopped`, `error`, `cancelled`, `closed`, or `unknown`.
     - `done` means the latest prompt completed with `stop_reason = "end_turn"`.
     - A root reads `permission_required` while any session of its subagent tree has a pending ACP permission request. The row's `permission` is the oldest of them, and its `session_id` names the session that raised it.

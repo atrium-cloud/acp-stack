@@ -121,8 +121,36 @@ async fn listings_show_roots_and_a_parents_subagents_on_request() {
     );
     assert_eq!(
         status_states(&harness, &format!("&parent_session_id={root}")).await,
-        [(child, "done".to_owned())]
+        [(child.clone(), "done".to_owned())]
     );
+
+    let mut every_status = status_states(&harness, "&include_subagents=true").await;
+    every_status.sort();
+    let mut expected = vec![
+        (root.clone(), "done".to_owned()),
+        (child.clone(), "done".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(every_status, expected);
+    let every =
+        body(request(&harness, Method::GET, "/v1/sessions?include_subagents=true").await).await;
+    let mut every_ids: Vec<&str> = every["data"]["sessions"]
+        .as_array()
+        .expect("sessions array")
+        .iter()
+        .filter_map(|session| session["id"].as_str())
+        .collect();
+    every_ids.sort_unstable();
+    let mut expected_ids = [root.as_str(), child.as_str()];
+    expected_ids.sort_unstable();
+    assert_eq!(every_ids, expected_ids);
+    let narrowed = request(
+        &harness,
+        Method::GET,
+        &format!("/v1/sessions?include_subagents=true&parent_session_id={root}"),
+    )
+    .await;
+    assert_eq!(narrowed.status(), StatusCode::BAD_REQUEST);
 }
 
 /// The root's cancel ends the subagent's work without answering its request;

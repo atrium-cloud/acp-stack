@@ -1327,6 +1327,11 @@
             ],
             "description": "List the direct subagents of this session instead of the sessions that are\nno subagent's."
           },
+          "include_subagents": {
+            "type": "boolean",
+            "description": "List every session, subagents among the roots; refused beside `parent_session_id`.",
+            "default": false
+          },
           "exclude_blank": {
             "type": "boolean",
             "description": "Leave out blank sessions: those created through `session/new` and never prompted.",
@@ -1394,6 +1399,11 @@
               "null"
             ],
             "description": "Read the direct subagents of this session instead of the sessions that are\nno subagent's."
+          },
+          "include_subagents": {
+            "type": "boolean",
+            "description": "Read every session, subagents among the roots; refused beside `parent_session_id`.",
+            "default": false
           }
         }
       },

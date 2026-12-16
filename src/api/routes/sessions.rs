@@ -203,6 +203,24 @@ impl SessionResponse {
     }
 }
 
+/// The sessions a list or status read covers: one parent's direct subagents, every session
+/// with `include_subagents`, or else the roots.
+fn requested_session_tree(
+    parent_session_id: Option<&str>,
+    include_subagents: bool,
+) -> Result<SessionTree<'_>> {
+    match (parent_session_id, include_subagents) {
+        (Some(_), true) => Err(StackError::InvalidParam {
+            field: "include_subagents",
+            reason: "include_subagents reads every session and cannot narrow to parent_session_id"
+                .to_owned(),
+        }),
+        (Some(parent_session_id), false) => Ok(SessionTree::ChildrenOf(parent_session_id)),
+        (None, true) => Ok(SessionTree::All),
+        (None, false) => Ok(SessionTree::Roots),
+    }
+}
+
 /// Whether one session is blank, and its background tasks, for the routes that return a
 /// single session row.
 async fn session_row_details(

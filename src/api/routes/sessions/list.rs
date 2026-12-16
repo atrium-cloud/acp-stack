@@ -53,6 +53,9 @@ pub(crate) struct SessionsListParams {
     /// List the direct subagents of this session instead of the sessions that are
     /// no subagent's.
     parent_session_id: Option<String>,
+    /// List every session, subagents among the roots; refused beside `parent_session_id`.
+    #[serde(default)]
+    include_subagents: bool,
     /// Leave out blank sessions: those created through `session/new` and never prompted.
     #[serde(default)]
     exclude_blank: bool,
@@ -90,10 +93,10 @@ pub(crate) async fn sessions_list_handler(
                 since: since.as_deref(),
                 until: until.as_deref(),
                 target_id: Some(&list_target_id),
-                tree: match params.parent_session_id.as_deref() {
-                    Some(parent_session_id) => SessionTree::ChildrenOf(parent_session_id),
-                    None => SessionTree::Roots,
-                },
+                tree: requested_session_tree(
+                    params.parent_session_id.as_deref(),
+                    params.include_subagents,
+                )?,
                 exclude_blank: params.exclude_blank,
                 ..Default::default()
             })?;
