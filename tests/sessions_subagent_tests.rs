@@ -141,7 +141,8 @@ async fn listings_show_roots_and_a_parents_subagents_on_request() {
         .filter_map(|session| session["id"].as_str())
         .collect();
     every_ids.sort_unstable();
-    let mut expected_ids = [root.as_str(), child.as_str()];
+    let mut expected_ids = root_ids.clone();
+    expected_ids.push(child.as_str());
     expected_ids.sort_unstable();
     assert_eq!(every_ids, expected_ids);
     let narrowed = request(
