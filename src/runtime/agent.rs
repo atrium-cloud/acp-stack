@@ -6,6 +6,7 @@ pub mod agent_headless_config;
 pub mod config_io;
 pub mod config_options;
 pub(crate) mod inference_failure;
+pub(crate) mod launch_env_overlay;
 pub mod mcp;
 pub mod model_catalog;
 pub mod model_discovery;

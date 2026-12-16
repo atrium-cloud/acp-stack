@@ -22,6 +22,7 @@ use crate::runtime::agent::acp_bridge::{
 use crate::runtime::agent::agent_headless_config::{
     provision_agent_headless_config, provision_for_launch,
 };
+use crate::runtime::agent::launch_env_overlay::read_launch_env_overlay;
 use crate::runtime::agent::provider_keys::{
     ResolvedAgentEnvironment, agent_provider_env_names, has_custom_provider_slot,
 };
@@ -183,6 +184,43 @@ async fn agent_environment(
     }
     // The pushed hide list and Pi's default endpoint come from one probe, as at a start.
     probe_provider_endpoints(home, &config.agent, &environment.env).await;
+    let pushed = async {
+        let managed_names = store
+            .managed_environment_names()
+            .map(str::to_owned)
+            .collect();
+        let request =
+            launch_env_request(target, config, &environment, home, &managed_names).await?;
+        let supervisor = &target.supervisor;
+        supervisor
+            .push_launch_env(environment, config.clone(), &request)
+            .await
+    };
+    match pushed.await {
+        // Native config follows the hide list only once the adapter holds it.
+        Ok(()) if provision_for_launch(config, home) => AGENT_ENVIRONMENT_LIVE,
+        Ok(()) => AGENT_ENVIRONMENT_RESTART_REQUIRED,
+        Err(error) => {
+            tracing::warn!(
+                error = %crate::error::report(&error),
+                "launch env push failed; the running Agent restarts to take the applied providers"
+            );
+            AGENT_ENVIRONMENT_RESTART_REQUIRED
+        }
+    }
+}
+
+/// The whole `_acpStack/launch_env` state for the running adapter, since each push replaces the
+/// last: `environment`'s provider env, the hide list and probed models, and the launch-env
+/// overlay, with `unset` naming what the adapter's inherited env must lose. `managed_names` are
+/// the `secret-environment` names every spawn sets.
+pub(crate) async fn launch_env_request(
+    target: &AgentTargetRuntime,
+    config: &Config,
+    environment: &ResolvedAgentEnvironment,
+    home: &std::path::Path,
+    managed_names: &BTreeSet<String>,
+) -> std::result::Result<LaunchEnvRequest, StackError> {
     let provider_names = agent_provider_env_names(&config.agent.id);
     // The network provider's `workload_env` lands last at spawn, so the adapter keeps its value,
     // and a name any spawn source sets stays in the adapter's env, as a restart would keep it.
@@ -191,8 +229,8 @@ async fn agent_environment(
         .unwrap_or_default();
     let sandbox_names = config.workspace.sandbox.workload_env.keys();
     let spawn_names: BTreeSet<&str> = (network_names.iter().chain(sandbox_names))
+        .chain(managed_names)
         .map(String::as_str)
-        .chain(store.managed_environment_names())
         .collect();
     let mut request = LaunchEnvRequest {
         env: (environment.env.iter())
@@ -220,22 +258,16 @@ async fn agent_environment(
             None => request.unset.push(name),
         }
     }
-    match target
-        .supervisor
-        .push_launch_env(environment, config.clone(), &request)
-        .await
-    {
-        // Native config follows the hide list only once the adapter holds it.
-        Ok(()) if provision_for_launch(config, home) => AGENT_ENVIRONMENT_LIVE,
-        Ok(()) => AGENT_ENVIRONMENT_RESTART_REQUIRED,
-        Err(error) => {
-            tracing::warn!(
-                error = %crate::error::report(&error),
-                "launch env push failed; the running Agent restarts to take the applied providers"
-            );
-            AGENT_ENVIRONMENT_RESTART_REQUIRED
-        }
-    }
+    // An overlay name the process was spawned with stays in its inherited env until unset.
+    let overlay = read_launch_env_overlay(home)?;
+    let spawned = target.supervisor.launch_env_overlay_names().await?;
+    request.unset.extend(
+        spawned
+            .into_iter()
+            .filter(|name| !overlay.contains_key(name)),
+    );
+    request.env.extend(overlay);
+    Ok(request)
 }
 
 /// Audit failure is non-fatal: the store mutation is already durable, so failing here

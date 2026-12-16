@@ -23,6 +23,7 @@ use super::auth::{
     authenticate, enforce_http_origin, ensure_envelope, log_api_request, log_error_response,
     require_admin, require_session, screen_request_id, track_active_requests,
 };
+use super::routes::agent::agent_launch_env_put_handler;
 use super::routes::agent::{
     agent_capabilities_handler, agent_config_options_handler, agent_install_handler,
     agent_restart_blockers_handler, agent_restart_handler, agent_start_handler, agent_stop_handler,
@@ -795,6 +796,7 @@ pub fn build_router(state: AppState) -> Router {
             get(agent_restart_blockers_handler),
         )
         .route("/v1/agent/switch", post(agent_switch_handler))
+        .route("/v1/agent/launch-env", put(agent_launch_env_put_handler))
         .route("/v1/agent/skills/add", post(skills_add_handler))
         .route("/v1/agent/skills/remove", post(skills_remove_handler))
         .route(

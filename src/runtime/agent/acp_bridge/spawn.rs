@@ -5,6 +5,7 @@
 use agent_client_protocol::v1::schema::CLIENT_METHOD_NAMES;
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 
+use crate::runtime::agent::launch_env_overlay::read_launch_env_overlay;
 use crate::runtime::mediation::commands::process::exit_signal;
 
 use super::*;
@@ -101,6 +102,17 @@ impl AcpBridge {
             sink: sink.clone(),
         });
         let mut env = build_agent_process_env(agent, home, env)?;
+        // Read at each spawn, so a crash restart takes the overlay a client set since. An
+        // unreadable one degrades to none until a client sets it again.
+        let launch_env_overlay = read_launch_env_overlay(home).unwrap_or_else(|error| {
+            tracing::warn!(
+                error = %crate::error::report(&error),
+                "launch-env overlay is unreadable; spawning the agent without it"
+            );
+            Default::default()
+        });
+        let launch_env_overlay_names = launch_env_overlay.keys().cloned().collect();
+        env.extend(launch_env_overlay);
         // Resolved here rather than in the start request, so a crash restart reads current refs.
         crate::extensions::managed_state::layer_environment(&mut env, home)?;
         sandbox.layer_workload_env(&mut env);
@@ -192,6 +204,7 @@ impl AcpBridge {
             terminals,
             attached_sessions: TokioMutex::new(HashSet::new()),
             attaching_sessions: Mutex::default(),
+            launch_env_overlay_names,
         })
     }
 }

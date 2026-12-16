@@ -864,6 +864,11 @@ impl AgentSupervisor {
         Ok(())
     }
 
+    /// The launch-env overlay names the running adapter was spawned with.
+    pub async fn launch_env_overlay_names(&self) -> Result<std::collections::BTreeSet<String>> {
+        Ok(self.bridge().await?.launch_env_overlay_names().clone())
+    }
+
     /// Record `environment` for the crash respawn a stopped Agent may be waiting on; `false` once
     /// a launch is under way, since it took the earlier context.
     pub async fn record_respawn_launch(

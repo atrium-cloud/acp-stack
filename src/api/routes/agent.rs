@@ -42,12 +42,14 @@ use crate::runtime::workspace_sources::workspace_init::prepare_workspace_base_di
 use crate::secrets::SecretStore;
 
 pub(crate) mod config_options;
+pub(crate) mod launch_env;
 pub(crate) mod lifecycle;
 pub(crate) mod switch;
 pub(crate) mod update;
 
 // Re-imported here so each sibling's `use super::*;` resolves items defined in the other siblings.
 pub(crate) use self::config_options::agent_config_options_handler;
+pub(crate) use self::launch_env::agent_launch_env_put_handler;
 pub(crate) use self::lifecycle::{
     agent_restart_blockers_handler, agent_restart_handler, agent_start_handler, agent_stop_handler,
     array_agent_restart_handler, array_agent_start_handler, array_agent_stop_handler,

@@ -44,6 +44,7 @@ pub(super) enum AcpsResponseTypes {
     FilesListResponse(crate::api::routes::workspace::FilesListResponse),
     HealthLiveResponse(crate::api::routes::status::HealthLiveResponse),
     InstallerRunsResponse(crate::api::routes::installer::InstallerRunsResponse),
+    LaunchEnvOverlayResponse(crate::api::routes::agent::launch_env::LaunchEnvOverlayResponse),
     LocalSessionAccessResponse(crate::api::routes::auth::LocalSessionAccessResponse),
     LogsCommandsResponse(crate::api::routes::logs::LogsCommandsResponse),
     LogsEventsResponse(crate::api::routes::logs::LogsEventsResponse),

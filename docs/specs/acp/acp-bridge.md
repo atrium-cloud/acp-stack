@@ -36,6 +36,7 @@ After a `provider-credential-set` apply whose providers differ from the ones the
 - On success the apply answers `agent_environment: "live"`, the status route's loaded providers become the applied set, and an `on-crash` respawn launches with this env and the Agent config it was resolved from, so the respawn's `PI_ACP_HIDE_PROVIDERS` covers the pushed set. A replay of the same set finds them matching and sends nothing.
 - An adapter without the capability, a custom provider in the default or subagent slot (its key is not a provider variable the request carries), a failed request, a native config rewrite that fails after it, or no answer within 10 seconds answers `restart_required`. The failure is logged with the adapter's error redacted and bounded.
 - An agent start needs no request: the process env is fresh.
+- The launch-env overlay `PUT /v1/agent/launch-env` stores is layered into every spawn's env and rides every request: `env` also carries each overlay variable, and `unset` each name the running adapter was spawned with that the overlay has since dropped. A change to the overlay sends the same whole request to a running adapter.
 - The params carry key values. The request's `Debug` prints names only, and no log line, trace frame or event records them.
 
 ### Fork Instructions (local extension)

@@ -224,6 +224,9 @@ pub struct AcpBridge {
     attached_sessions: TokioMutex<HashSet<String>>,
     /// Agent session ids with a `session/load` or `session/resume` in flight.
     attaching_sessions: Mutex<SessionCounts>,
+    /// The launch-env overlay names this process was spawned with, which a later push must
+    /// unset once the overlay drops them.
+    launch_env_overlay_names: std::collections::BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

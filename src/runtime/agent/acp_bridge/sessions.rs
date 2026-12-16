@@ -570,6 +570,11 @@ impl AcpBridge {
         Ok(())
     }
 
+    /// The launch-env overlay names this process was spawned with.
+    pub fn launch_env_overlay_names(&self) -> &std::collections::BTreeSet<String> {
+        &self.launch_env_overlay_names
+    }
+
     /// `session/delete`. Requires `sessionCapabilities.delete`; the spec makes
     /// repeat deletes succeed silently.
     pub async fn delete_session(&self, session_id: SessionId) -> Result<()> {

@@ -24,6 +24,7 @@ pub(super) enum AcpsRequestTypes {
     FilesContentPutBody(crate::api::routes::workspace::FilesContentPutBody),
     FilesPathParams(crate::api::routes::workspace::FilesPathParams),
     InstallerRunsParams(crate::api::routes::installer::InstallerRunsParams),
+    LaunchEnvOverlayBody(crate::api::routes::agent::launch_env::LaunchEnvOverlayBody),
     LocalSessionAccessRequest(crate::api::routes::auth::LocalSessionAccessRequest),
     LogsCommandsParams(crate::api::routes::logs::LogsCommandsParams),
     LogsEventsParams(crate::api::routes::logs::LogsEventsParams),

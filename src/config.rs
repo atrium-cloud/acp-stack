@@ -31,6 +31,9 @@ pub use self::schema::{
     SecurityHttpConfig, SessionsConfig, SkillsConfig, StackUpdateConfig, StackUpdatePolicy,
     SupabaseLoggingBackend, SupabaseLoggingConfig, UpdatesConfig, UserSkillSource, WorkspaceConfig,
 };
+pub(crate) use self::schema::{
+    MAX_WORKLOAD_ENV_COUNT, MAX_WORKLOAD_ENV_NAME_BYTES, MAX_WORKLOAD_ENV_VALUE_BYTES,
+};
 pub use self::secret_template::{
     EnvEntry, SecretTemplate, TemplateSegment, agent_env_declares, env_entry_ref_names_lossy,
     env_entry_var_name, parse_env_entry, ref_names_lossy, resolve_env_entry, screen_env_entry,

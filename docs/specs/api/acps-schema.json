@@ -517,6 +517,21 @@
           }
         }
       },
+      "LaunchEnvOverlayBody": {
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": "object",
+            "description": "The whole overlay, replacing the stored one: variable names to values.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "env"
+        ]
+      },
       "LocalSessionAccessRequest": {
         "type": "object",
         "properties": {
@@ -4731,6 +4746,30 @@
         },
         "required": [
           "runs"
+        ]
+      },
+      "LaunchEnvOverlayResponse": {
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": "object",
+            "description": "The stored overlay.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "agent_environment": {
+            "type": "string",
+            "description": "`live` when the running adapter took the overlay through `_acpStack/launch_env` or no\nadapter runs, so the next spawn takes it; `restart_required` otherwise.",
+            "enum": [
+              "live",
+              "restart_required"
+            ]
+          }
+        },
+        "required": [
+          "env",
+          "agent_environment"
         ]
       },
       "LocalSessionAccessResponse": {

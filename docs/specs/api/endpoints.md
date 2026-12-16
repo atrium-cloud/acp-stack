@@ -443,6 +443,16 @@ The API withholds secret values from every response. Auth keys live outside the 
     - After any failure before the config write, a same-target request provisions agent-owned config again from the committed config. On a different target, the target's newly provisioned files stay; they are inert while the committed config names the source harness, and the next switch to that target provisions them again. A failure after the config write leaves the agent-owned files matching the written config, and a retry resumes the switch.
     - `drop` does not delete secrets, installed harnesses/adapters, or sessions.
 
+### `PUT /v1/agent/launch-env`
+
+- Tier: `admin`
+- Request: `{ "env": { "<NAME>": "<value>" } }`, the whole launch-env overlay. It replaces the stored one; `{ "env": {} }` clears it.
+- Response: `{ env, agent_environment }`: the stored overlay, and `live` when the running adapter took it through the [launch env extension](../acp/acp-bridge.md#launch-env-local-extension) or no Agent runs, else `restart_required` (an adapter without the extension, a launch under way, providers already waiting on a restart, or a failed push).
+- Errors: `400 request.invalid_param` with field `env` for more than 16 variables, a name outside `[A-Za-z_][A-Za-z0-9_]*` or over 128 bytes, a value over 16 KiB or holding a NUL byte, and a name another spawn source sets: a runtime-managed name or namespace, a provider credential, `[workspace.sandbox].workload_env`, a network provider's `workload_env`, or `[agent].env`.
+- Notes:
+    - The overlay is stored in the runtime home and layered into every agent adapter spawn, crash respawns included.
+    - Each launch-env push, this route's and a provider credential apply's, carries the provider env and the overlay together, and unsets an overlay name the running adapter was spawned with once the overlay drops it.
+
 #### Same-Target Reconfigure
 
 A body naming the target that is already primary and carrying `provider`, `model`, or both reconfigures that target in place, bounded by the per-agent support matrix. The harness stays in place, so the request runs provider and model resolution, the endpoint-override survival check, the config commit, agent-owned config provisioning, and the runtime re-apply.

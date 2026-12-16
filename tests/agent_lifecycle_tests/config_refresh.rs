@@ -348,6 +348,54 @@ async fn a_respawn_after_a_push_hides_what_the_pushed_set_hides() {
     assert_eq!(title, "env assertions passed", "{capabilities}");
 }
 
+async fn put_launch_env(harness: &AgentHarness, env: Value) -> (StatusCode, Value) {
+    let response = http()
+        .await
+        .put(format!("{}/v1/agent/launch-env", harness.base_url))
+        .header("Authorization", admin_bearer())
+        .json(&json!({ "env": env }))
+        .send()
+        .await
+        .expect("send launch env");
+    let status = response.status();
+    (status, response.json().await.expect("launch env json"))
+}
+
+/// The launch-env overlay reaches the next spawn and then the running adapter in place, where a
+/// name the process was spawned with is unset once the overlay drops it.
+#[tokio::test]
+async fn the_launch_env_overlay_reaches_each_spawn_and_the_running_adapter() {
+    let record = tempfile::NamedTempFile::new().expect("record file");
+    let mut config = test_config();
+    let record_path = record.path().to_string_lossy().into_owned();
+    config.agent.args.extend([
+        "--launch-env-record".to_owned(),
+        record_path,
+        "--assert-env-equals".to_owned(),
+        "PI_ACP_SUBAGENT_LIMIT".to_owned(),
+        "3".to_owned(),
+    ]);
+    let harness = AgentHarness::spawn_with_config(config).await;
+    let (status, stopped) = put_launch_env(&harness, json!({ "PI_ACP_SUBAGENT_LIMIT": "3" })).await;
+    assert_eq!(status, StatusCode::OK, "{stopped}");
+    assert_eq!(stopped["data"]["agent_environment"], "live", "{stopped}");
+    let started = agent_lifecycle(&harness, "start").await;
+    let title = &started["capabilities"]["agent_title"];
+    assert_eq!(title, "env assertions passed", "{started}");
+
+    let (_, running) = put_launch_env(&harness, json!({ "PI_ACP_TERMINAL_REPLAY": "full" })).await;
+    assert_eq!(running["data"]["agent_environment"], "live", "{running}");
+    let pushed: Value =
+        serde_json::from_slice(&std::fs::read(record.path()).expect("recorded launch env"))
+            .expect("launch env json");
+    assert_eq!(pushed["env"]["PI_ACP_TERMINAL_REPLAY"], "full", "{pushed}");
+    let unset = pushed["unset"].as_array().expect("unset names");
+    assert!(unset.contains(&json!("PI_ACP_SUBAGENT_LIMIT")), "{pushed}");
+
+    let (status, refused) = put_launch_env(&harness, json!({ "PI_ACP_PI_BIN": "/bin/pi" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+}
+
 #[tokio::test]
 async fn agent_restart_starts_when_not_running() {
     // Restart on a stopped supervisor degenerates into a plain start.
