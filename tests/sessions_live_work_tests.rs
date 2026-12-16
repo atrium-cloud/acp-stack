@@ -14,7 +14,9 @@ use serde_json::{Value, json};
 
 /// Comfortably above the placebo's own delays.
 const POLL_BUDGET: Duration = Duration::from_secs(10);
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Slow enough that polling through the placebo's holds stays inside the harness's per-key
+/// rate limit (a burst of 30, refilled at 2 a second).
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const BACKGROUND_EXIT_AFTER_MS: &str = "1500";
 const AGENT_TURN_HOLD_MS: &str = "1500";
 /// Several of the sink's write batches, so the updates reporting work still wait to be written
@@ -127,7 +129,10 @@ async fn request(harness: &Harness, method: Method, path: &str) -> reqwest::Resp
 }
 
 async fn body(response: reqwest::Response) -> Value {
-    response.json().await.expect("response json")
+    let status = response.status();
+    let text = response.text().await.expect("response body");
+    assert!(status.is_success(), "{status}: {text}");
+    serde_json::from_str(&text).expect("response json")
 }
 
 /// Submit one prompt and wait for its turn to settle.
