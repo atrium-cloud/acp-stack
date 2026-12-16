@@ -229,6 +229,25 @@ pub(crate) struct AcpArgs {
     /// replay.
     #[arg(long)]
     pub(crate) subagent_resume_grant: bool,
+    /// Run one shell call per turn and move its process to the background, the way pi-acp
+    /// does: a `tool_call` with `_meta.terminal_info`, then an update `completed` with
+    /// `_meta.acpStack.backgrounded`. The process keeps running past the turn.
+    #[arg(long)]
+    pub(crate) background_terminal: bool,
+    /// With `--background-terminal`, report the process's exit this long after the turn
+    /// ends, as an update carrying only `_meta.terminal_exit` with exit code 0.
+    #[arg(long, requires = "background_terminal")]
+    pub(crate) background_terminal_exit_after_ms: Option<u64>,
+    /// After each turn settles, start a turn of the agent's own the way pi-acp does: a
+    /// `session_info_update` with `_meta.acpStack.agentTurn` `running`, one chunk, and after
+    /// this long one with `ended`.
+    #[arg(long)]
+    pub(crate) agent_turn_hold_ms: Option<u64>,
+    /// Before answering `session/close`, send this many message chunks, then
+    /// `--background-terminal`'s shell call and an agent-started turn left running: work the
+    /// agent reported right before the close, queued behind a backlog of updates.
+    #[arg(long)]
+    pub(crate) close_session_backlog: Option<usize>,
     /// Run one `execute` tool call that stays silent for this long: announce it
     /// `in_progress`, send nothing until the hold ends, then complete it and end
     /// the turn, the way an adapter reports a long shell command.

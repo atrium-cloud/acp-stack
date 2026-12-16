@@ -286,7 +286,98 @@ pub(crate) async fn handle_prompt(
             finish_prompt(state_for_task, request, responder).await
         });
     }
-    finish_prompt(state, request, responder).await
+    let session_id = request.session_id.clone();
+    if args.background_terminal {
+        for notification in backgrounded_shell_call(&session_id)? {
+            connection.send_notification(notification)?;
+        }
+    }
+    finish_prompt(state, request, responder).await?;
+    if let Some(exit_after_ms) = args.background_terminal_exit_after_ms {
+        let exit_connection = connection.clone();
+        let session_id = session_id.clone();
+        connection.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(exit_after_ms)).await;
+            exit_connection.send_notification(placebo_notification(
+                &session_id,
+                serde_json::json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": BACKGROUND_TOOL_CALL_ID,
+                    "_meta": { "terminal_exit": {
+                        "terminal_id": BACKGROUND_TOOL_CALL_ID, "exit_code": 0, "signal": null
+                    } }
+                }),
+            )?)
+        })?;
+    }
+    if let Some(hold_ms) = args.agent_turn_hold_ms {
+        let turn_connection = connection.clone();
+        connection.spawn(async move {
+            turn_connection.send_notification(agent_turn_bracket(&session_id, "running")?)?;
+            turn_connection.send_notification(SessionNotification::new(
+                session_id.clone(),
+                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                    TextContent::new(AGENT_TURN_CHUNK),
+                ))),
+            ))?;
+            tokio::time::sleep(Duration::from_millis(hold_ms)).await;
+            turn_connection.send_notification(agent_turn_bracket(&session_id, "ended")?)
+        })?;
+    }
+    Ok(())
+}
+
+/// The `session_info_update` that brackets a turn the agent started itself, as pi-acp sends it.
+pub(crate) fn agent_turn_bracket(
+    session_id: &SessionId,
+    state: &str,
+) -> agent_client_protocol::Result<SessionNotification> {
+    placebo_notification(
+        session_id,
+        serde_json::json!({
+            "sessionUpdate": "session_info_update",
+            "_meta": { "acpStack": { "agentTurn": { "state": state } } }
+        }),
+    )
+}
+
+/// A notification of `update`, written as pi-acp sends it.
+fn placebo_notification(
+    session_id: &SessionId,
+    update: serde_json::Value,
+) -> agent_client_protocol::Result<SessionNotification> {
+    serde_json::from_value(serde_json::json!({ "sessionId": session_id.0, "update": update }))
+        .map_err(Error::into_internal_error)
+}
+
+/// `--background-terminal`'s shell call, opened and then moved to the background.
+pub(crate) fn backgrounded_shell_call(
+    session_id: &SessionId,
+) -> agent_client_protocol::Result<[SessionNotification; 2]> {
+    Ok([
+        placebo_notification(
+            session_id,
+            serde_json::json!({
+                "sessionUpdate": "tool_call",
+                "toolCallId": BACKGROUND_TOOL_CALL_ID,
+                "title": BACKGROUND_COMMAND,
+                "kind": "execute",
+                "status": "in_progress",
+                "_meta": { "terminal_info": {
+                    "terminal_id": BACKGROUND_TOOL_CALL_ID, "cwd": DEFAULT_CWD
+                } }
+            }),
+        )?,
+        placebo_notification(
+            session_id,
+            serde_json::json!({
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": BACKGROUND_TOOL_CALL_ID,
+                "status": "completed",
+                "_meta": { "acpStack": { "backgrounded": true } }
+            }),
+        )?,
+    ])
 }
 
 /// Wait for a cancel aimed at this turn: one that arrives after it started, lifting the

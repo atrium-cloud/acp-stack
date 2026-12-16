@@ -78,6 +78,11 @@ const SUBAGENT_SESSION_SUFFIX: &str = ":subagent";
 const SUBAGENT_TITLE: &str = "placebo subagent";
 const SUBAGENT_CHUNK: &str = "subagent-chunk";
 const SUBAGENT_TOOL_CALL_ID: &str = "tool_subagent_permission";
+/// The `--background-terminal` shell call: its id, also its terminal id, and its command.
+const BACKGROUND_TOOL_CALL_ID: &str = "tool_placebo_background";
+const BACKGROUND_COMMAND: &str = "placebo dev server";
+/// Text of the chunk an `--agent-turn-hold-ms` turn streams.
+const AGENT_TURN_CHUNK: &str = "agent-turn-chunk";
 
 #[tokio::main]
 async fn main() {

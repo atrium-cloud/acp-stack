@@ -321,7 +321,7 @@ pub(crate) async fn handle_close_session(
     state: SharedState,
     request: CloseSessionRequest,
     responder: Responder<CloseSessionResponse>,
-    _connection: ConnectionTo<Client>,
+    connection: ConnectionTo<Client>,
 ) -> agent_client_protocol::Result<()> {
     let mut state = state.lock().await;
     let held = state.opened_sessions.remove(request.session_id.0.as_ref());
@@ -329,6 +329,21 @@ pub(crate) async fn handle_close_session(
         return responder.respond_with_error(
             Error::invalid_params().data(format!("unknown session \"{}\"", request.session_id.0)),
         );
+    }
+    if let Some(backlog) = state.args.close_session_backlog {
+        let session_id = &request.session_id;
+        for _ in 0..backlog {
+            connection.send_notification(SessionNotification::new(
+                session_id.clone(),
+                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                    TextContent::new(FIRST_CHUNK),
+                ))),
+            ))?;
+        }
+        for notification in backgrounded_shell_call(session_id)? {
+            connection.send_notification(notification)?;
+        }
+        connection.send_notification(agent_turn_bracket(session_id, "running")?)?;
     }
     responder.respond(CloseSessionResponse::new())
 }
