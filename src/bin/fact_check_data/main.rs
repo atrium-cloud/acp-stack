@@ -25,6 +25,8 @@ const OPENCODE_AGENT_ID: &str = "opencode";
 const PI_REPO: &str = "earendil-works/pi";
 // Pi's provider doc lists display names, not ids; this source is the id-to-env map Pi runs.
 const PI_ENV_API_KEYS_PATH: &str = "packages/ai/src/env-api-keys.ts";
+// First-party providers registered via a Pi extension rather than Pi's upstream env-api-keys.ts.
+const PI_EXTENSION_FIRST_PARTY_PROVIDERS: &[&str] = &["nomad"];
 const AMP_ACP_REPO: &str = "tao12345666333/amp-acp";
 // The Amp manual dropped its env-var appendix; the amp-acp adapter README is the
 // document that names the headless credential acp-stack actually injects.
@@ -339,6 +341,15 @@ fn check_pi_env_api_keys(
         let Some(env_var) = env_var_for_agent_provider(mapping, "pi", native_id) else {
             continue;
         };
+        if PI_EXTENSION_FIRST_PARTY_PROVIDERS.contains(&native_id) {
+            for provider_id in provider.ids() {
+                verified.insert(provider_id.clone());
+            }
+            report.ok(format!(
+                "Pi extension first-party provider `{native_id}` uses `{env_var}`"
+            ));
+            continue;
+        }
         match pi_env_vars.get(native_id) {
             Some(env_vars) if env_vars.contains(env_var) => {
                 for provider_id in provider.ids() {
@@ -1112,6 +1123,40 @@ function getApiKeyEnvVars(provider: string): readonly string[] | undefined {
             report.info,
             ["Pi providers acp-stack does not ship: new-provider"]
         );
+    }
+
+    #[test]
+    fn check_pi_env_api_keys_allows_first_party_extension_provider() {
+        let mapping = ProviderKeyMapping::from_toml_parts(
+            r#"
+[[api_keys]]
+env_var = "NOMAD_API_KEY"
+provider_ids = ["nomad"]
+"#,
+            r#"
+[[providers]]
+id = ["nomad"]
+name = "Nomad"
+agents = ["pi"]
+base_url = "https://services.atrium.cloud/models/v1"
+models_url = "https://services.atrium.cloud/models/v1/models"
+"#,
+        )
+        .expect("mapping");
+        let source = r#"
+function getApiKeyEnvVars(provider: string): readonly string[] | undefined {
+	const envMap: Record<string, string> = {
+		openai: "OPENAI_API_KEY",
+	};
+}
+"#;
+        let mut verified = BTreeSet::new();
+        let mut report = Report::default();
+
+        check_pi_env_api_keys(&mapping, source, &mut verified, &mut report);
+
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert!(verified.contains("nomad"));
     }
 
     #[test]

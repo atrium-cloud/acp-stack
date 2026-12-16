@@ -13,6 +13,12 @@
 # Provider env vars
 
 [[api_keys]]
+env_var = "NOMAD_API_KEY"
+provider_ids = ["nomad"]
+companion_env_vars = []
+optional_env_vars = []
+
+[[api_keys]]
 env_var = "ANTHROPIC_API_KEY"
 provider_ids = ["anthropic"]
 companion_env_vars = []
