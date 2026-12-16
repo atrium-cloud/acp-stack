@@ -69,7 +69,7 @@ pub use security::{
 };
 pub use security_category::SecurityCategory;
 pub use sessions::{
-    AgentTurnChange, BackgroundTaskChange, BackgroundTaskRecord, RunningWorkRecord,
+    AgentTurnChange, BackgroundTaskChange, BackgroundTaskRecord, PlanProgress, RunningWorkRecord,
 };
 pub use sessions::{
     DEFAULT_SESSION_ACTIVITY_THRESHOLD, DEFAULT_SESSION_STATUS_WINDOW,

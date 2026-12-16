@@ -207,3 +207,9 @@ id = 35
 name = "session_agent_turns"
 sqlite_file = "035_session_agent_turns.sqlite.sql"
 postgres_file = "035_session_agent_turns.postgres.sql"
+
+[[migration]]
+id = 36
+name = "session_plan_progress"
+sqlite_file = "036_session_plan_progress.sqlite.sql"
+postgres_file = "036_session_plan_progress.postgres.sql"

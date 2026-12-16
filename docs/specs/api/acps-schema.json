@@ -6859,6 +6859,17 @@
               "$ref": "#/$defs/response/BackgroundTaskResponse"
             },
             "description": "This session's own background tasks, newest first, at most 50."
+          },
+          "plan_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/response/PlanProgressResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest plan the agent reported for this session; `null` until a plan arrives and\nafter a plan without entries."
           }
         },
         "required": [
@@ -6876,7 +6887,8 @@
           "event_seq",
           "subagent",
           "blank",
-          "background_tasks"
+          "background_tasks",
+          "plan_progress"
         ]
       },
       "IgnoredFeature": {
@@ -7020,6 +7032,32 @@
           "ended_at"
         ],
         "description": "A shell call the agent moved to the background, seen live."
+      },
+      "PlanProgressResponse": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "in_progress": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "total",
+          "completed",
+          "in_progress"
+        ],
+        "description": "A plan's entries counted by status; entries neither completed nor in progress are pending."
       },
       "SessionSnapshotResponse": {
         "type": "object",
@@ -7371,6 +7409,17 @@
             "format": "uint64",
             "minimum": 0,
             "description": "`seq` of the session's newest event, `0` when it has none."
+          },
+          "plan_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/response/PlanProgressResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest plan the agent reported for this session, as on the session object."
           }
         },
         "required": [
@@ -7387,7 +7436,8 @@
           "permission",
           "prompt_stream_started_at",
           "change_seq",
-          "event_seq"
+          "event_seq",
+          "plan_progress"
         ]
       },
       "SessionStatusPromptResponse": {

@@ -1287,6 +1287,47 @@ async fn an_agent_turn_bracket_tracks_the_turn_and_leaves_the_agent_metadata() {
 }
 
 #[tokio::test]
+async fn a_live_plan_records_its_progress_until_an_empty_plan_clears_it() {
+    use crate::runtime::agent::session_sink::{SessionEventSink, StateStoreSessionSink};
+    use crate::state::PlanProgress;
+
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    let state = StateHandle::start(sink_store_with_session(&tempdir)).expect("start state handle");
+    let sink = StateStoreSessionSink::new("target_a".to_owned(), state.clone());
+    let entry = |status: &str| {
+        format!(r#"{{"content":"{status} step","priority":"medium","status":"{status}"}}"#)
+    };
+    let without_priority = r#"{"content":"unranked step","status":"pending"}"#;
+    let three_steps = format!(
+        "[{},{},{},{without_priority}]",
+        entry("completed"),
+        entry("in_progress"),
+        entry("pending")
+    );
+    let progress = PlanProgress {
+        total: 3,
+        completed: 1,
+        in_progress: 1,
+    };
+    for (entries, expected) in [(three_steps.as_str(), Some(progress)), ("[]", None)] {
+        let payload = format!(
+            r#"{{"sessionId":"agent_sess_1","update":{{"sessionUpdate":"plan","entries":{entries}}}}}"#
+        );
+        let notification: agent_client_protocol::v1::schema::SessionNotification =
+            serde_json::from_str(&payload).expect("notification");
+        sink.append_session_update("agent_sess_1", &notification.update, &payload, &[])
+            .await;
+        sink.drain().await;
+        let session = state
+            .read(|store| store.get_session("sess_local"))
+            .await
+            .expect("read")
+            .expect("session");
+        assert_eq!(session.plan_progress, expected, "{entries}");
+    }
+}
+
+#[tokio::test]
 async fn an_announced_child_resolves_once_enqueued_and_streams_into_its_own_log() {
     use crate::runtime::agent::acp_bridge::{AcpPermissionPolicy, NotificationDrain};
     use crate::runtime::agent::acp_codec::{

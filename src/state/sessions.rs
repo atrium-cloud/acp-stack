@@ -19,6 +19,7 @@ mod background_tasks;
 mod changes;
 mod events;
 mod fork;
+mod plan_progress;
 mod prompts;
 mod queries;
 mod subagents;
@@ -126,13 +127,23 @@ pub struct SessionRecord {
     pub change_seq: u64,
     /// `seq` of the session's newest event, `0` when it has none.
     pub event_seq: u64,
+    pub plan_progress: Option<PlanProgress>,
+}
+
+/// The latest plan a session's agent reported, counted by entry status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PlanProgress {
+    pub total: u32,
+    pub completed: u32,
+    pub in_progress: u32,
 }
 
 /// Column list every `row_to_session` query selects from `sessions`, in
 /// mapper order.
 const SESSION_COLUMNS: &str = "id, target_id, agent_session_id, created_at, updated_at, status, \
      agent_id, cwd, title, metadata_json, change_seq, \
-     (SELECT COALESCE(MAX(e.seq), 0) FROM events e WHERE e.session_id = sessions.id)";
+     (SELECT COALESCE(MAX(e.seq), 0) FROM events e WHERE e.session_id = sessions.id), \
+     plan_total, plan_completed, plan_in_progress";
 
 /// Metadata key holding the latest agent-advertised slash-command list.
 pub const SESSION_METADATA_AVAILABLE_COMMANDS: &str = "available_commands";
@@ -198,6 +209,7 @@ pub struct SessionStatusRecord {
     pub subagent: Option<SubagentStatusRecord>,
     /// The agent runs a turn it started itself on this session.
     pub agent_turn: bool,
+    pub plan_progress: Option<PlanProgress>,
 }
 
 /// Work running now: subagents reported `running` or `requires_action`, background tasks of
@@ -500,7 +512,23 @@ pub(super) fn row_to_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<Sessio
         metadata_json: row.get(9)?,
         change_seq: sequence_column(row, 10)?,
         event_seq: sequence_column(row, 11)?,
+        plan_progress: plan_progress_columns(row, 12)?,
     })
+}
+
+/// The plan progress in the three columns from `first` on: total, completed, in progress.
+pub(super) fn plan_progress_columns(
+    row: &rusqlite::Row<'_>,
+    first: usize,
+) -> rusqlite::Result<Option<PlanProgress>> {
+    let Some(total) = row.get(first)? else {
+        return Ok(None);
+    };
+    Ok(Some(PlanProgress {
+        total,
+        completed: row.get(first + 1)?,
+        in_progress: row.get(first + 2)?,
+    }))
 }
 
 pub(super) fn row_to_prompt(row: &rusqlite::Row<'_>) -> rusqlite::Result<PromptRecord> {

@@ -97,6 +97,8 @@ pub(crate) struct SessionStatusSessionResponse {
     change_seq: u64,
     /// `seq` of the session's newest event, `0` when it has none.
     event_seq: u64,
+    /// The latest plan the agent reported for this session, as on the session object.
+    plan_progress: Option<PlanProgressResponse>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -172,6 +174,7 @@ impl SessionStatusSessionResponse {
             prompt_stream_started_at: record.prompt_stream_started_at,
             change_seq: record.change_seq,
             event_seq: record.event_seq,
+            plan_progress: record.plan_progress.map(PlanProgressResponse::from),
         })
     }
 }
@@ -406,6 +409,7 @@ mod tests {
             event_seq: 0,
             subagent: None,
             agent_turn,
+            plan_progress: None,
         };
         for (prompt_status, agent_turn, expected) in [
             (Some("completed"), true, "working"),

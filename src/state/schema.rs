@@ -336,6 +336,14 @@ pub(crate) const MIGRATIONS: &[Migration] = &[
         sqlite: include_str!("../../migrations/035_session_agent_turns.sqlite.sql"),
         postgres: include_str!("../../migrations/035_session_agent_turns.postgres.sql"),
     },
+    Migration {
+        id: 36,
+        name: "session_plan_progress",
+        sqlite_file: "036_session_plan_progress.sqlite.sql",
+        postgres_file: "036_session_plan_progress.postgres.sql",
+        sqlite: include_str!("../../migrations/036_session_plan_progress.sqlite.sql"),
+        postgres: include_str!("../../migrations/036_session_plan_progress.postgres.sql"),
+    },
 ];
 
 /// Read-only accessor for the migration registry, including Postgres SQL.

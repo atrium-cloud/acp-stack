@@ -762,6 +762,7 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
     - Each session carries `change_seq`, its position in the change feed, and `event_seq`, the `seq` of its newest event (`0` when it has none). The session object every `/v1/sessions` route returns carries both.
     - The session object's `subagent` is `null` except on a subagent session, where it is `{ parent_session_id, root_session_id, title, description, state, state_current, can_cancel }`. `state` is the ACP work state the agent last reported, verbatim. `state_current` tells whether the live agent connection reported it; agent restarts clear it. `can_cancel` is the agent's per-subagent `cancel` grant.
     - The session object's `background_tasks` lists the shell calls the session's agent moved to the background, newest first, at most 50: `[{ tool_call_id, title, cwd, state, exit_code, started_at, ended_at }]`. `state` is `running`, `exited`, or `lost`; `exit_code` is set once `exited`, `null` for a killed process. A subagent's tasks sit on the subagent's own row. The table is described in [state-logging.md](../state-logging.md).
+    - The session object's `plan_progress` is `{ total, completed, in_progress }`, the entries of the latest plan the session's agent reported live, counted by status; the rest are pending. It is `null` until a plan arrives and after a plan without entries, and a subagent's sits on the subagent's own row. The columns are described in [state-logging.md](../state-logging.md).
     - `feed_epoch` names the change-feed epoch the `change_seq` values belong to (see `GET /v1/sessions/-/changes`).
     - `agent_sync` is `{ attempted, status, upserted, updated, synced_at }`, reporting the ACP session-list sync. `attempted` is true when this request ran it. `upserted` counts rows the reported sync inserted, `updated` counts stored rows it changed, and `synced_at` is when it finished.
     - `status` is one of:
@@ -785,7 +786,7 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
     - `available` rows derive their `state` from activity like `active` rows do; the durable `status` field on the same row tells them apart.
     - A fork child's state starts from its own prompts: a new fork reports `idle` until it is first prompted.
     - A session reads `working` while its agent runs a turn it started itself, bracketed by `session_info_update` `_meta.acpStack.agentTurn` `{ "state": "running" }` and `{ "state": "ended" }`, unless a client prompt is in flight. The turn also ends when a client prompt starts, the agent process ends, or the session closes or detaches.
-    - Each row carries `change_seq` and `event_seq`, and the response carries `feed_epoch`, as on `GET /v1/sessions`.
+    - Each row carries `change_seq`, `event_seq`, and `plan_progress`, and the response carries `feed_epoch`, as on `GET /v1/sessions`.
     - `running` is `{ subagents, background_tasks, subagent_background_tasks, agent_turns }`, the work running now on the target's sessions, counted across all of them whatever the window, `limit`, or durable `status`: subagents last reported `running` or `requires_action` by the live connection, running background tasks of root sessions and of subagents, and agent-started turns.
 - Notes: also exposed on the local Unix socket without bearer auth.
 
@@ -800,7 +801,7 @@ Session creation proceeds when a configured `agent.mode`, model, `agent.effort`,
     - `feed_epoch` is a random 16-byte token, base64url, minted per process start, so a reader re-reads from `0` after any restart or restore.
 - Notes:
     - A client keeps the highest `change_seq` it processed and passes it as the next `after`, together with the `feed_epoch` it was read under. A page shorter than `limit` holds every change through `head`, so the client can store `head` as its cursor.
-    - Any write to a session advances its `change_seq`: event appends, prompt inserts and status changes, status and cwd changes, title and metadata updates, available-commands and config-option snapshots, load, resume, close, delete, and raising or settling an ACP permission request.
+    - Any write to a session advances its `change_seq`: event appends, prompt inserts and status changes, status and cwd changes, title and metadata updates, available-commands and config-option snapshots, plan progress, load, resume, close, delete, and raising or settling an ACP permission request.
     - The client re-reads the feed from `0` when the page's `feed_epoch` differs from its stored one, when `head` is below its cursor, or when its cursor is below `pruned_through`. On that full read, a session the client holds that the feed omits was deleted.
     - A checkpoint restore rolls the counter back with the database, so later writes reuse the rolled-back values. The runtime restarts to serve the restored database, and the restart's new `feed_epoch` sends every client back to `0`.
 

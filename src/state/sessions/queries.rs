@@ -229,7 +229,10 @@ pub(super) const SESSION_STATUS_WINDOW_SQL: &str = r#"
                    sa.state_json,
                    sa.state_current,
                    pp.subject_id,
-                   EXISTS (SELECT 1 FROM session_agent_turns t WHERE t.session_id = s.id)
+                   EXISTS (SELECT 1 FROM session_agent_turns t WHERE t.session_id = s.id),
+                   s.plan_total,
+                   s.plan_completed,
+                   s.plan_in_progress
             FROM sessions s
             JOIN window_sessions r ON r.session_id = s.id
             LEFT JOIN latest_prompts lp ON lp.session_id = s.id
@@ -706,6 +709,7 @@ impl StateStore {
                         None => None,
                     },
                     agent_turn: row.get(30)?,
+                    plan_progress: plan_progress_columns(row, 31)?,
                 })
             },
         )?;
@@ -984,6 +988,7 @@ impl StateStore {
                         metadata_json: record.metadata_json,
                         change_seq: 0,
                         event_seq: 0,
+                        plan_progress: None,
                     };
                     writes.push(ListedSessionWrite::Insert(row.clone()));
                     row
@@ -1424,6 +1429,7 @@ pub(super) fn new_active_session_row(
         metadata_json: record.metadata_json,
         change_seq: 0,
         event_seq: 0,
+        plan_progress: None,
     }
 }
 

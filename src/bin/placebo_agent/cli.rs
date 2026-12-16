@@ -219,6 +219,11 @@ pub(crate) struct AcpArgs {
     /// With `--announce-subagent`, the subagent delegates to a subagent of its own.
     #[arg(long)]
     pub(crate) subagent_nested: bool,
+    /// With `--announce-subagent`, the subagent reports a three-step plan the way pi-acp does,
+    /// one stage per root prompt: the first step in progress, then two done and the last in
+    /// progress, then an empty plan.
+    #[arg(long, requires = "announce_subagent")]
+    pub(crate) subagent_plan: bool,
     /// On `session/load`, replay a subagent of the loaded session as running with a
     /// cancel grant before answering, then report it idle with no capabilities after
     /// the answer, the way an adapter separates history from current state.

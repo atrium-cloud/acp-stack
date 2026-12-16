@@ -147,8 +147,16 @@ CREATE TABLE IF NOT EXISTS {sessions} (
     agent_id text NOT NULL DEFAULT '',
     cwd text NOT NULL DEFAULT '',
     title text,
-    metadata_json jsonb NOT NULL DEFAULT '{{}}'::jsonb
+    metadata_json jsonb NOT NULL DEFAULT '{{}}'::jsonb,
+    plan_total integer,
+    plan_completed integer,
+    plan_in_progress integer
 );
+
+-- Additive drift guard for mirrors created before local migration 036.
+ALTER TABLE {sessions} ADD COLUMN IF NOT EXISTS plan_total integer;
+ALTER TABLE {sessions} ADD COLUMN IF NOT EXISTS plan_completed integer;
+ALTER TABLE {sessions} ADD COLUMN IF NOT EXISTS plan_in_progress integer;
 
 CREATE TABLE IF NOT EXISTS {prompts} (
     id text PRIMARY KEY,
@@ -438,6 +446,9 @@ fn columns_for(source_table: &str) -> Result<&'static [&'static str]> {
             "cwd",
             "title",
             "metadata_json",
+            "plan_total",
+            "plan_completed",
+            "plan_in_progress",
         ]),
         "prompts" => Ok(&[
             "id",
@@ -633,6 +644,17 @@ mod tests {
         assert!(sql.contains(&format!(
             "ALTER TABLE {commands} ADD COLUMN IF NOT EXISTS session_id text;"
         )));
+    }
+
+    #[test]
+    fn setup_sql_adds_drift_guards_for_session_plan_columns() {
+        let sql = generated_sql();
+        let sessions = generated_relation("sessions");
+        for column in ["plan_total", "plan_completed", "plan_in_progress"] {
+            assert!(sql.contains(&format!(
+                "ALTER TABLE {sessions} ADD COLUMN IF NOT EXISTS {column} integer;"
+            )));
+        }
     }
 
     #[test]

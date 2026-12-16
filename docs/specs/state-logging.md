@@ -70,6 +70,19 @@ A `session_agent_turns` row marks a turn the agent started on a session with no 
 - The row goes on the matching `{ "state": "ended" }`, a client prompt on the session, startup reconcile, agent teardown, or the root's close or detach. A replayed bracket records nothing.
 - Each change advances the session's `change_seq`.
 
+### Plan Progress Columns
+
+Schema: `migrations/036_session_plan_progress.sqlite.sql` (and the `.postgres.sql` twin).
+
+`plan_total`, `plan_completed`, and `plan_in_progress` on a session row count the entries of the latest ACP `plan` update the session's agent sent live, by status. Every other entry is pending.
+
+- The counts cover entries carrying a valid `priority` and `status`; the ACP schema drops the rest.
+- The columns are NULL until a plan arrives, and a plan without entries sets them back to NULL.
+- A plan replayed during a load of the session's root records nothing.
+- Close, detach, reconcile, and agent teardown leave them as they are.
+- Each change advances the session's `change_seq`.
+- The external logging mirror's `sessions` table carries the three columns.
+
 ## Auth Keys Table
 
 `auth_keys` stores one verifier row per auth key kind: `session` and `admin`. Rows contain the verifier algorithm, salt, digest, and timestamps. Plaintext auth keys stay out of SQLite, config, and `secrets.age`; only verifier rows are persisted.

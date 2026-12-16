@@ -78,6 +78,14 @@ const SUBAGENT_SESSION_SUFFIX: &str = ":subagent";
 const SUBAGENT_TITLE: &str = "placebo subagent";
 const SUBAGENT_CHUNK: &str = "subagent-chunk";
 const SUBAGENT_TOOL_CALL_ID: &str = "tool_subagent_permission";
+/// `--subagent-plan`'s entry statuses at the root's first, second, and later prompts.
+const SUBAGENT_PLAN_STAGES: [&[&str]; 3] = [
+    &["in_progress", "pending", "pending"],
+    &["completed", "completed", "in_progress"],
+    &[],
+];
+/// The `priority` pi-acp gives every plan entry.
+const SUBAGENT_PLAN_PRIORITY: &str = "medium";
 /// The `--background-terminal` shell call: its id, also its terminal id, and its command.
 const BACKGROUND_TOOL_CALL_ID: &str = "tool_placebo_background";
 const BACKGROUND_COMMAND: &str = "placebo dev server";

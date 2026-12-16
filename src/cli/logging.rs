@@ -31,9 +31,12 @@ pub(super) const SUPABASE_DEFAULT_SCHEMA: &str = "acp_stack";
 /// Version history of the hosted logging schema. A `setup_sql` shape change needs a
 /// NEW entry carrying the full idempotent setup, and every prior version must stay
 /// listed or `db push` errors on remote-recorded versions missing locally.
-const SUPABASE_SUPERSEDED_MIGRATIONS: &[&str] = &["20260531000000_acp_stack_logging.sql"];
+const SUPABASE_SUPERSEDED_MIGRATIONS: &[&str] = &[
+    "20260531000000_acp_stack_logging.sql",
+    "20260708000000_acp_stack_logging.sql",
+];
 const SUPABASE_SUPERSEDED_MIGRATION_BODY: &str = "-- Superseded acp-stack logging schema version. The current version carries\n-- the full idempotent setup; this placeholder keeps the migration history\n-- aligned with deployments that applied it before it was superseded.\n";
-const SUPABASE_CURRENT_MIGRATION: &str = "20260708000000_acp_stack_logging.sql";
+const SUPABASE_CURRENT_MIGRATION: &str = "20261217000000_acp_stack_logging.sql";
 
 pub(super) const SUPABASE_ENABLED_ENV: &str = "ACP_STACK_SUPABASE_ENABLED";
 pub(super) const SUPABASE_URL_ENV: &str = "ACP_STACK_SUPABASE_URL";

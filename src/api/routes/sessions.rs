@@ -15,7 +15,7 @@ use crate::runtime::agent::supervisor::parse_prompt_blocks;
 use crate::runtime::agent::supervisor::{SessionListSyncResult, resolve_session_cwd};
 use crate::state::{
     BackgroundTaskRecord, DEFAULT_SESSION_ACTIVITY_THRESHOLD, DEFAULT_SESSION_STATUS_WINDOW,
-    MAX_SESSION_STATUS_WINDOW_SECS, MIN_SESSION_STATUS_WINDOW_SECS, PromptRecord,
+    MAX_SESSION_STATUS_WINDOW_SECS, MIN_SESSION_STATUS_WINDOW_SECS, PlanProgress, PromptRecord,
     RunningWorkRecord, SESSION_METADATA_AVAILABLE_COMMANDS,
     SESSION_METADATA_AVAILABLE_COMMANDS_UPDATED_AT, SESSION_STATUS_ACTIVE, SESSION_STATUS_CLOSED,
     SessionAvailableCommand, SessionEventCursor, SessionRecord, SessionStatusRecord, SessionTree,
@@ -87,6 +87,27 @@ pub(crate) struct SessionResponse {
     blank: bool,
     /// This session's own background tasks, newest first, at most 50.
     background_tasks: Vec<BackgroundTaskResponse>,
+    /// The latest plan the agent reported for this session; `null` until a plan arrives and
+    /// after a plan without entries.
+    plan_progress: Option<PlanProgressResponse>,
+}
+
+/// A plan's entries counted by status; entries neither completed nor in progress are pending.
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct PlanProgressResponse {
+    total: u32,
+    completed: u32,
+    in_progress: u32,
+}
+
+impl From<PlanProgress> for PlanProgressResponse {
+    fn from(progress: PlanProgress) -> Self {
+        Self {
+            total: progress.total,
+            completed: progress.completed,
+            in_progress: progress.in_progress,
+        }
+    }
 }
 
 /// A shell call the agent moved to the background, seen live.
@@ -177,6 +198,7 @@ impl SessionResponse {
             subagent: None,
             blank,
             background_tasks: Vec::new(),
+            plan_progress: record.plan_progress.map(PlanProgressResponse::from),
         }
     }
 

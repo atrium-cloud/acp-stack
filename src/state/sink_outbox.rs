@@ -301,7 +301,8 @@ fn hydrate_sessions(conn: &Connection, id: &str) -> Result<Option<Map<String, Va
     Ok(conn
         .query_row(
             r#"
-            SELECT id, target_id, agent_session_id, created_at, updated_at, status, agent_id, cwd, title, metadata_json
+            SELECT id, target_id, agent_session_id, created_at, updated_at, status, agent_id, cwd, title, metadata_json,
+                   plan_total, plan_completed, plan_in_progress
             FROM sessions WHERE id = ?1
             "#,
             params![id],
@@ -327,6 +328,17 @@ fn hydrate_sessions(conn: &Connection, id: &str) -> Result<Option<Map<String, Va
                     "metadata_json".into(),
                     json_object_or_empty(Some(row.get::<_, String>(9)?)),
                 );
+                for (idx, key) in [
+                    (10usize, "plan_total"),
+                    (11, "plan_completed"),
+                    (12, "plan_in_progress"),
+                ] {
+                    let value: Option<i64> = row.get(idx)?;
+                    obj.insert(
+                        key.into(),
+                        value.map(|v| Value::Number(v.into())).unwrap_or(Value::Null),
+                    );
+                }
                 Ok(obj)
             },
         )
@@ -873,6 +885,47 @@ mod tests {
         assert_eq!(recovered, 1);
         let batch = next_batch(store.connection(), 10, "2099-01-01T00:00:00Z").unwrap();
         assert_eq!(batch.len(), 1, "recovered row must be selectable again");
+    }
+
+    #[test]
+    fn a_session_hydrates_its_plan_progress_and_nulls_once_cleared() {
+        use crate::state::{NewSessionRecord, PlanProgress};
+
+        let (_dir, store) = fresh_store();
+        let record = NewSessionRecord {
+            id: "sess_1".to_owned(),
+            agent_id: "target_a".to_owned(),
+            cwd: "/work".to_owned(),
+            title: None,
+            metadata_json: "{}".to_owned(),
+        };
+        store
+            .insert_session_for_target("target_a", "agent_1".to_owned(), record)
+            .expect("session inserted");
+        let plan_columns = |store: &StateStore| {
+            let row = store
+                .hydrate_sink_outbox_row("sessions", "sess_1")
+                .expect("hydrate")
+                .expect("session row");
+            ["plan_total", "plan_completed", "plan_in_progress"].map(|key| row[key].clone())
+        };
+        let progress = PlanProgress {
+            total: 3,
+            completed: 1,
+            in_progress: 1,
+        };
+        store
+            .record_plan_progress("sess_1", progress, &[])
+            .expect("plan recorded");
+        assert_eq!(plan_columns(&store), [3, 1, 1].map(Value::from));
+
+        store
+            .record_plan_progress("sess_1", PlanProgress::default(), &[])
+            .expect("plan cleared");
+        assert_eq!(
+            plan_columns(&store),
+            [Value::Null, Value::Null, Value::Null]
+        );
     }
 
     #[test]

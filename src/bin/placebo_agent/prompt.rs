@@ -415,6 +415,16 @@ async fn delegate_to_subagent(
     let child = subagent_of(&parent);
     connection.send_notification(granted_running_subagent(&parent))?;
     connection.send_notification(subagent_chunk(&child))?;
+    if args.subagent_plan {
+        let prompt_ordinal = state
+            .lock()
+            .await
+            .prompt_counts
+            .get(parent.0.as_ref())
+            .copied()
+            .unwrap_or_default();
+        connection.send_notification(subagent_plan(&child, prompt_ordinal)?)?;
+    }
     if args.subagent_nested {
         let grandchild = subagent_of(&child);
         connection.send_notification(subagent_update(
@@ -510,6 +520,29 @@ pub(crate) fn granted_running_subagent(parent: &SessionId) -> SessionNotificatio
                 SubagentSessionCapabilities::new().cancel(SessionCancelCapabilities::new()),
             )
             .state(StateUpdate::Running(RunningStateUpdate::new())),
+    )
+}
+
+/// `--subagent-plan`'s `plan` update at the root's `prompt_ordinal`th prompt.
+fn subagent_plan(
+    session_id: &SessionId,
+    prompt_ordinal: u64,
+) -> agent_client_protocol::Result<SessionNotification> {
+    let stage = (prompt_ordinal.saturating_sub(1) as usize).min(SUBAGENT_PLAN_STAGES.len() - 1);
+    let entries: Vec<serde_json::Value> = SUBAGENT_PLAN_STAGES[stage]
+        .iter()
+        .enumerate()
+        .map(|(index, status)| {
+            serde_json::json!({
+                "content": format!("step {}", index + 1),
+                "priority": SUBAGENT_PLAN_PRIORITY,
+                "status": status,
+            })
+        })
+        .collect();
+    placebo_notification(
+        session_id,
+        serde_json::json!({ "sessionUpdate": "plan", "entries": entries }),
     )
 }
 

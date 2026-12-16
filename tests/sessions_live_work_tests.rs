@@ -2,7 +2,8 @@
 
 //! Work an agent runs outside a client prompt, driven by the placebo the way pi-acp
 //! reports it: a shell call moved to the background (`--background-terminal`) and a
-//! turn the agent starts itself (`--agent-turn-hold-ms`).
+//! turn the agent starts itself (`--agent-turn-hold-ms`). A subagent's plan progress
+//! (`--subagent-plan`) rides on its own session row.
 
 mod common;
 
@@ -108,6 +109,44 @@ async fn an_agent_started_turn_reads_working_until_it_ends() {
     await_status(&harness, &session_id, "done", 0).await;
 }
 
+#[tokio::test]
+async fn a_subagents_plan_progress_follows_its_latest_plan_until_an_empty_one_clears_it() {
+    let harness = spawn(&["--announce-subagent", "--subagent-plan"]).await;
+    let root = create_session(&harness).await;
+    let mut previous_change_seq = 0;
+    for expected in [
+        json!({ "total": 3, "completed": 0, "in_progress": 1 }),
+        json!({ "total": 3, "completed": 2, "in_progress": 1 }),
+        Value::Null,
+    ] {
+        prompt(&harness, &root).await;
+        let child = await_subagent_plan(&harness, &root, &expected).await;
+        let change_seq = child["change_seq"].as_u64().expect("change_seq");
+        assert!(change_seq > previous_change_seq, "{child}");
+        previous_change_seq = change_seq;
+
+        let status = body(
+            request(
+                &harness,
+                Method::GET,
+                "/v1/sessions/-/status?window=1h&include_subagents=true",
+            )
+            .await,
+        )
+        .await;
+        let status_row = status["data"]["sessions"]
+            .as_array()
+            .expect("status sessions")
+            .iter()
+            .find(|row| row["id"] == child["id"])
+            .expect("subagent status row");
+        assert_eq!(status_row["plan_progress"], expected);
+    }
+    let root_session =
+        body(request(&harness, Method::GET, &format!("/v1/sessions/{root}")).await).await;
+    assert_eq!(root_session["data"]["plan_progress"], Value::Null);
+}
+
 async fn spawn(flags: &[&str]) -> Harness {
     Harness::spawn_with(|config| {
         config
@@ -186,6 +225,23 @@ async fn await_status(harness: &Harness, session_id: &str, state: &str, agent_tu
             .then_some(())
     })
     .await;
+}
+
+/// `root`'s subagent as the full session listing shows it, once its `plan_progress` reads
+/// `expected`.
+async fn await_subagent_plan(harness: &Harness, root: &str, expected: &Value) -> Value {
+    poll(|| async {
+        let listing =
+            body(request(harness, Method::GET, "/v1/sessions?include_subagents=true").await).await;
+        let child = listing["data"]["sessions"]
+            .as_array()
+            .expect("sessions array")
+            .iter()
+            .find(|session| session["subagent"]["parent_session_id"] == root)
+            .cloned()?;
+        (child["plan_progress"] == *expected).then_some(child)
+    })
+    .await
 }
 
 async fn running_work(harness: &Harness) -> Value {

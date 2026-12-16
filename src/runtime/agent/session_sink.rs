@@ -8,7 +8,7 @@ use std::time::Duration;
 use agent_client_protocol::schema::MaybeUndefined;
 use agent_client_protocol::v1::schema::{
     AvailableCommandInput, ContentChunk, CursorAnchor, CursorAnchorPosition, CursorUpdate, Meta,
-    SessionUpdate, SubagentUpdate,
+    PlanEntryStatus, SessionUpdate, SubagentUpdate,
 };
 use tokio::sync::{Mutex as TokioMutex, oneshot};
 use tokio::task::JoinHandle;
@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 use crate::runtime::agent::session_changes::SessionChangesHandle;
 use crate::state::{
     AgentTurnChange, BackgroundTaskChange, EVENT_KIND_SESSION_UPDATE, FieldPatch,
-    MAX_SESSION_AVAILABLE_COMMANDS, SessionAvailableCommand, StateHandle, StateStore,
+    MAX_SESSION_AVAILABLE_COMMANDS, PlanProgress, SessionAvailableCommand, StateHandle, StateStore,
     SubagentApplied, SubagentPatch,
 };
 use background_tasks::OpenShellCalls;
@@ -302,6 +302,7 @@ struct SessionEventRow {
 struct RowProjections {
     background_task: Option<BackgroundTaskChange>,
     agent_turn: Option<AgentTurnChange>,
+    plan_progress: Option<PlanProgress>,
     /// Local ids of the roots replaying history, set only beside a projection.
     replaying_roots: Vec<String>,
 }
@@ -470,6 +471,25 @@ fn agent_turn_change(update: &SessionUpdate) -> Option<AgentTurnChange> {
             None
         }
     }
+}
+
+/// The progress of a `plan` update's list, which replaces the session's whole plan. It counts
+/// the entries the ACP schema keeps: one without a valid `priority` or `status` is dropped.
+fn plan_progress(update: &SessionUpdate) -> Option<PlanProgress> {
+    let SessionUpdate::Plan(plan) = update else {
+        return None;
+    };
+    let mut progress = PlanProgress::default();
+    for entry in &plan.entries {
+        progress.total += 1;
+        match entry.status {
+            PlanEntryStatus::Completed => progress.completed += 1,
+            PlanEntryStatus::InProgress => progress.in_progress += 1,
+            PlanEntryStatus::Pending => {}
+            _ => {}
+        }
+    }
+    Some(progress)
 }
 
 /// Project an ACP `available_commands_update`; latest-wins, and an empty list
@@ -755,6 +775,16 @@ fn persist_session_row(
             error = %err,
             session_id = %row.session_id,
             "failed to record an ACP agent turn"
+        );
+    }
+    if let Some(progress) = projections.plan_progress
+        && let Err(err) =
+            store.record_plan_progress(&row.session_id, progress, &projections.replaying_roots)
+    {
+        tracing::warn!(
+            error = %err,
+            session_id = %row.session_id,
+            "failed to record an ACP plan's progress"
         );
     }
     if let Some(execute) = extract_execute_tool_call(&row.session_id, payload)
@@ -1150,9 +1180,13 @@ impl SessionEventSink for StateStoreSessionSink {
                     .await
                     .background_task_change(agent_session_id, update),
                 agent_turn: agent_turn_change(update),
+                plan_progress: plan_progress(update),
                 replaying_roots: Vec::new(),
             };
-            if projections.background_task.is_some() || projections.agent_turn.is_some() {
+            if projections.background_task.is_some()
+                || projections.agent_turn.is_some()
+                || projections.plan_progress.is_some()
+            {
                 projections.replaying_roots = self.replaying_root_ids(replaying).await;
             }
             self.queue_row(

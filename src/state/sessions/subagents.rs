@@ -209,6 +209,7 @@ fn apply_subagent_patch(
                 metadata_json: "{}".to_owned(),
                 change_seq: 0,
                 event_seq: 0,
+                plan_progress: None,
             };
             insert_session_row(conn, &child, next_change_seq(conn)?)?;
             (child.id, None)
