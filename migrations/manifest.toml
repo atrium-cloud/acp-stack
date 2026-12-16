@@ -195,3 +195,9 @@ id = 33
 name = "session_pending_deletes"
 sqlite_file = "033_session_pending_deletes.sqlite.sql"
 postgres_file = "033_session_pending_deletes.postgres.sql"
+
+[[migration]]
+id = 34
+name = "session_background_tasks"
+sqlite_file = "034_session_background_tasks.sqlite.sql"
+postgres_file = "034_session_background_tasks.postgres.sql"

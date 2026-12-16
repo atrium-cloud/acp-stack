@@ -15,9 +15,10 @@ use tokio::task::JoinHandle;
 
 use crate::runtime::agent::session_changes::SessionChangesHandle;
 use crate::state::{
-    EVENT_KIND_SESSION_UPDATE, FieldPatch, MAX_SESSION_AVAILABLE_COMMANDS, SessionAvailableCommand,
-    StateHandle, StateStore, SubagentApplied, SubagentPatch,
+    BackgroundTaskChange, EVENT_KIND_SESSION_UPDATE, FieldPatch, MAX_SESSION_AVAILABLE_COMMANDS,
+    SessionAvailableCommand, StateHandle, StateStore, SubagentApplied, SubagentPatch,
 };
+use background_tasks::OpenShellCalls;
 
 /// Sink for ACP `session/update` notifications. `append` must accept events in
 /// order, `drain` must resolve once every earlier `append` is durable, and
@@ -99,6 +100,19 @@ pub trait SessionEventSink: Send + Sync + 'static {
         payload_json: &'a str,
     ) -> futures::future::BoxFuture<'a, ()>;
 
+    /// Append the row of one agent-streamed `update` and project what it carries, except in the
+    /// trees of `replaying`, the agent session ids of roots whose load is replaying history.
+    fn append_session_update<'a>(
+        &'a self,
+        agent_session_id: &'a str,
+        update: &'a SessionUpdate,
+        payload_json: &'a str,
+        replaying: &'a [String],
+    ) -> futures::future::BoxFuture<'a, ()> {
+        let _ = (update, replaying);
+        self.append(agent_session_id, EVENT_KIND_SESSION_UPDATE, payload_json)
+    }
+
     /// Record a `subagent_update` that arrived on `agent_session_id`. Returns once the child
     /// it names resolves through `local_session_id`, since the child's own requests may
     /// follow it right away, with the child's local id when the patch was applied to it as
@@ -152,6 +166,7 @@ pub struct StateStoreSessionSink {
     /// per open session, updated as the turn streams and taken when it settles.
     turn_anchors: TokioMutex<HashMap<String, TurnSlot>>,
     local_session_ids: TokioMutex<LocalSessionIds>,
+    open_shell_calls: TokioMutex<OpenShellCalls>,
 }
 
 /// The adapter-owned ids one turn leaves for a later breakpoint fork.
@@ -269,6 +284,9 @@ struct SessionEventRow {
     session_id: String,
     kind: String,
     payload_json: String,
+    background_task: Option<BackgroundTaskChange>,
+    /// Local ids of the roots replaying history, set only beside a projection.
+    replaying_roots: Vec<String>,
 }
 
 /// The `sessionUpdate` tag of a recorded `session/update` payload.
@@ -658,6 +676,16 @@ fn persist_session_row(
             "failed to persist usage.reported event"
         );
     }
+    if let Some(change) = &row.background_task
+        && let Err(err) =
+            store.record_background_task_change(&row.session_id, change, &row.replaying_roots)
+    {
+        tracing::warn!(
+            error = %err,
+            session_id = %row.session_id,
+            "failed to record an ACP background task change"
+        );
+    }
     if let Some(execute) = extract_execute_tool_call(&row.session_id, payload)
         && let Ok(execute_text) = serde_json::to_string(&execute)
         && let Err(err) = store.append_session_event_with_source(
@@ -698,6 +726,61 @@ impl StateStoreSessionSink {
             writer: TokioMutex::new(Some(writer)),
             turn_anchors: TokioMutex::new(HashMap::new()),
             local_session_ids: TokioMutex::new(LocalSessionIds::default()),
+            open_shell_calls: TokioMutex::new(OpenShellCalls::default()),
+        }
+    }
+
+    /// Local ids of the replaying roots; an unknown one has no tree to protect.
+    async fn replaying_root_ids(&self, replaying: &[String]) -> Vec<String> {
+        let mut root_ids = Vec::with_capacity(replaying.len());
+        for root_agent_session_id in replaying {
+            if let Some(root_session_id) = self.local_session_id(root_agent_session_id).await {
+                root_ids.push(root_session_id);
+            }
+        }
+        root_ids
+    }
+
+    /// Queue one row for the writer, in arrival order.
+    async fn queue_row(
+        &self,
+        agent_session_id: &str,
+        kind: &str,
+        payload_json: &str,
+        background_task: Option<BackgroundTaskChange>,
+        replaying_roots: Vec<String>,
+    ) {
+        let Some(session_id) = self.local_session_id(agent_session_id).await else {
+            return;
+        };
+        let sender = {
+            let guard = self.tx.lock().await;
+            match guard.as_ref() {
+                Some(tx) => tx.clone(),
+                None => {
+                    tracing::warn!(
+                        agent_session_id,
+                        "session event sink is closed; dropping update"
+                    );
+                    return;
+                }
+            }
+        };
+        if let Err(err) = sender
+            .send(SessionWrite::Row(SessionEventRow {
+                session_id,
+                kind: kind.to_owned(),
+                payload_json: payload_json.to_owned(),
+                background_task,
+                replaying_roots,
+            }))
+            .await
+        {
+            tracing::warn!(
+                error = %err,
+                agent_session_id,
+                "session event writer task ended; dropping update"
+            );
         }
     }
 }
@@ -918,6 +1001,10 @@ impl SessionEventSink for StateStoreSessionSink {
             }
             // An unsettled turn's anchors must not carry over to a re-created session.
             self.turn_anchors.lock().await.remove(agent_session_id);
+            self.open_shell_calls
+                .lock()
+                .await
+                .forget_session(agent_session_id);
         })
     }
 
@@ -971,37 +1058,35 @@ impl SessionEventSink for StateStoreSessionSink {
         kind: &'a str,
         payload_json: &'a str,
     ) -> futures::future::BoxFuture<'a, ()> {
+        Box::pin(self.queue_row(agent_session_id, kind, payload_json, None, Vec::new()))
+    }
+
+    fn append_session_update<'a>(
+        &'a self,
+        agent_session_id: &'a str,
+        update: &'a SessionUpdate,
+        payload_json: &'a str,
+        replaying: &'a [String],
+    ) -> futures::future::BoxFuture<'a, ()> {
         Box::pin(async move {
-            let Some(session_id) = self.local_session_id(agent_session_id).await else {
-                return;
-            };
-            let sender = {
-                let guard = self.tx.lock().await;
-                match guard.as_ref() {
-                    Some(tx) => tx.clone(),
-                    None => {
-                        tracing::warn!(
-                            agent_session_id,
-                            "session event sink is closed; dropping update"
-                        );
-                        return;
-                    }
-                }
-            };
-            if let Err(err) = sender
-                .send(SessionWrite::Row(SessionEventRow {
-                    session_id,
-                    kind: kind.to_owned(),
-                    payload_json: payload_json.to_owned(),
-                }))
+            let background_task = self
+                .open_shell_calls
+                .lock()
                 .await
-            {
-                tracing::warn!(
-                    error = %err,
-                    agent_session_id,
-                    "session event writer task ended; dropping update"
-                );
-            }
+                .background_task_change(agent_session_id, update);
+            let replaying_roots = if background_task.is_some() {
+                self.replaying_root_ids(replaying).await
+            } else {
+                Vec::new()
+            };
+            self.queue_row(
+                agent_session_id,
+                EVENT_KIND_SESSION_UPDATE,
+                payload_json,
+                background_task,
+                replaying_roots,
+            )
+            .await;
         })
     }
 
@@ -1016,12 +1101,7 @@ impl SessionEventSink for StateStoreSessionSink {
             let parent_session_id = self.local_session_id(agent_session_id).await?;
             let patch = subagent_patch(update);
             let child_agent_session_id = patch.agent_session_id.clone();
-            let mut replaying_roots = Vec::with_capacity(replaying.len());
-            for root_agent_session_id in replaying {
-                if let Some(root_session_id) = self.local_session_id(root_agent_session_id).await {
-                    replaying_roots.push(root_session_id);
-                }
-            }
+            let replaying_roots = self.replaying_root_ids(replaying).await;
             // Written directly rather than through the batched writer, so the parent's
             // earlier updates still queued there go first to keep its log in arrival order.
             self.drain().await;
@@ -1154,6 +1234,8 @@ impl SessionEventSink for StateStoreSessionSink {
         })
     }
 }
+
+mod background_tasks;
 
 #[cfg(test)]
 mod tests;

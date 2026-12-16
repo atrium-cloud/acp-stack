@@ -1121,6 +1121,10 @@ impl StateStore {
             let mut ids = super::subagents::subagent_ids_of_root(conn, id)?;
             // The associations reference the rows below, so they go first.
             conn.execute(
+                "DELETE FROM session_background_tasks WHERE root_session_id = ?1",
+                params![id],
+            )?;
+            conn.execute(
                 "DELETE FROM session_subagents WHERE root_session_id = ?1",
                 params![id],
             )?;
@@ -1232,7 +1236,8 @@ impl StateStore {
     /// status window, and a demotion is not activity.
     ///
     /// The same scope's subagents lose their current state and cancel grant,
-    /// both of which held only for the connection that ended.
+    /// both of which held only for the connection that ended, and its running
+    /// background tasks end `lost`, since their processes ended with it.
     pub fn reconcile_orphaned_sessions(&self, target_id: Option<&str>) -> Result<Vec<String>> {
         const SQL: &str = r#"
             UPDATE sessions
@@ -1264,6 +1269,12 @@ impl StateStore {
                     statement.query_map(params![target_id], |row| row.get::<_, String>(0))?;
                 rows.collect::<rusqlite::Result<Vec<_>>>()?
             };
+            // Bumps the change of each session it touches itself.
+            super::background_tasks::lose_background_tasks(
+                conn,
+                super::background_tasks::LostBackgroundTasks::Target(target_id),
+                &now,
+            )?;
             for id in ids.iter().chain(&subagent_ids) {
                 bump_session_change(conn, id)?;
             }

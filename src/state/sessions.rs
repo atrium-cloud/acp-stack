@@ -14,6 +14,7 @@ use super::records::{LogOrder, SessionFilter, SessionTree};
 use super::rows::{sequence_column, sequence_param, validate_json_payload};
 use super::sink_outbox;
 
+mod background_tasks;
 mod changes;
 mod events;
 mod fork;
@@ -21,6 +22,7 @@ mod prompts;
 mod queries;
 mod subagents;
 
+pub use background_tasks::{BackgroundTaskChange, BackgroundTaskRecord};
 pub use changes::{SessionChangeRecord, SessionChangesPage};
 pub use events::SessionEventCursor;
 pub use subagents::{

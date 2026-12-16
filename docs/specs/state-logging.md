@@ -50,6 +50,17 @@ A subagent session is an ordinary session row of its parent's target, whose `upd
 - `state_current`: `state_json` came from the agent connection that is live now. Startup reconcile, agent teardown, the root's close, and the start or failure of a load or resume of the root clear it. A snapshot replayed during a load of the root is stored with it unset.
 - `cancel_granted`: the agent's per-child `cancel` capability, cleared the same way.
 
+### Background Tasks Table
+
+Schema: `migrations/034_session_background_tasks.sqlite.sql` (and the `.postgres.sql` twin).
+
+A `session_background_tasks` row is one shell tool call whose process the agent moved to the background, keyed by `(session_id, tool_call_id)`. It is projected from the session's live `session/update` notifications only; an update replayed during a load of the session's root records nothing.
+
+- `session_id`: the session that ran the call, a subagent's own when a subagent ran it. `root_session_id`: the root of its tree.
+- `title`, `cwd`: the command and working directory, from the call's `tool_call` and its `_meta.terminal_info`.
+- `state`: `running` from `started_at`, on the `tool_call_update` carrying `_meta.acpStack.backgrounded: true`, until `ended_at`: `exited` with `exit_code` (`null` for a kill or an unknown exit) on a later `_meta.terminal_exit`, or `lost` when startup reconcile, agent teardown, or the root's close or detach ends the process unreported.
+- A row never returns to `running`. Each change advances the session's `change_seq`. A root's delete removes its tree's rows.
+
 ## Auth Keys Table
 
 `auth_keys` stores one verifier row per auth key kind: `session` and `admin`. Rows contain the verifier algorithm, salt, digest, and timestamps. Plaintext auth keys stay out of SQLite, config, and `secrets.age`; only verifier rows are persisted.

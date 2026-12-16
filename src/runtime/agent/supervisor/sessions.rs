@@ -706,6 +706,8 @@ impl AgentSupervisor {
             bridge
                 .close_session(AcpSessionId::new(agent_session_id.clone()))
                 .await?;
+            // Work that updates queued before the close started lands before the close ends it.
+            bridge.drain_session_events().await;
         }
         self.cancel_prompts_for_session(session_id).await;
         let session_id = session_id.to_owned();
@@ -713,6 +715,7 @@ impl AgentSupervisor {
             .write(move |store| {
                 store.update_session_status(&session_id, SESSION_STATUS_CLOSED)?;
                 let closed_subagents = store.close_subagent_sessions(&session_id)?;
+                store.lose_tree_background_tasks(&session_id)?;
                 if let Err(error) = store.append_session_event(
                     &session_id,
                     "info",
@@ -773,6 +776,10 @@ impl AgentSupervisor {
                 // Only an `active` row demotes, so a close that raced this detach stays closed.
                 let demoted = store.demote_active_session(&session_id)?;
                 let withdrawn = store.withdraw_subagent_state(&session_id)?;
+                // The adapter stops the session's processes as it closes it.
+                if closed {
+                    store.lose_tree_background_tasks(&session_id)?;
+                }
                 let payload = json!({
                     "reason": SESSION_DETACHED_REASON,
                     "agent_session_id": agent_session_id,

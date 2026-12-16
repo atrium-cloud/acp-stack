@@ -33,7 +33,7 @@ use crate::runtime::mediation::permissions::{
 const ACP_REQUEST_CANCELLED_REASON: &str = "acp-request-cancelled";
 /// Decision reason on the pending permissions of a subagent that reported its work cancelled.
 const SUBAGENT_CANCELLED_PERMISSION_REASON: &str = "subagent-cancelled";
-use crate::state::{EVENT_KIND_SESSION_UPDATE, StateHandle};
+use crate::state::StateHandle;
 
 use super::acp_bridge::{AcpPermissionPolicy, NotificationDrain, NotificationGuard};
 
@@ -266,8 +266,13 @@ async fn record_session_update(
         return;
     }
     if sink.capture_session_update(agent_session_id, update).await {
-        sink.append(agent_session_id, EVENT_KIND_SESSION_UPDATE, payload)
-            .await;
+        sink.append_session_update(
+            agent_session_id,
+            update,
+            payload,
+            &replaying.agent_session_ids(),
+        )
+        .await;
     }
 }
 

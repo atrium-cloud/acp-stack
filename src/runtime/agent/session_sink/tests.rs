@@ -1198,6 +1198,55 @@ async fn the_first_cursor_anchored_before_the_prompt_is_kept() {
 }
 
 #[tokio::test]
+async fn a_live_backgrounded_shell_call_becomes_a_task_and_a_replayed_one_does_not() {
+    use crate::runtime::agent::session_sink::{SessionEventSink, StateStoreSessionSink};
+
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    let state = StateHandle::start(sink_store_with_session(&tempdir)).expect("start state handle");
+    let sink = StateStoreSessionSink::new("target_a".to_owned(), state.clone());
+    let shell_call = |tool_call_id: &str, update: &str| {
+        let payload = format!(r#"{{"sessionId":"agent_sess_1","update":{update}}}"#)
+            .replace("CALL", tool_call_id);
+        let notification: agent_client_protocol::v1::schema::SessionNotification =
+            serde_json::from_str(&payload).expect("notification");
+        (notification.update, payload)
+    };
+    let opened = r#"{"sessionUpdate":"tool_call","toolCallId":"CALL","title":"npm run dev","kind":"execute","status":"in_progress","_meta":{"terminal_info":{"terminal_id":"CALL","cwd":"/work"}}}"#;
+    let backgrounded = r#"{"sessionUpdate":"tool_call_update","toolCallId":"CALL","status":"completed","_meta":{"acpStack":{"backgrounded":true}}}"#;
+    for (tool_call_id, replaying) in [
+        ("call_replayed", vec!["agent_sess_1".to_owned()]),
+        ("call_live", Vec::new()),
+    ] {
+        for update in [opened, backgrounded] {
+            let (update, payload) = shell_call(tool_call_id, update);
+            sink.append_session_update("agent_sess_1", &update, &payload, &replaying)
+                .await;
+        }
+    }
+    sink.drain().await;
+
+    let tasks = state
+        .read(|store| store.session_background_tasks("sess_local"))
+        .await
+        .expect("tasks");
+    let tasks: Vec<_> = tasks
+        .iter()
+        .map(|task| {
+            (
+                task.tool_call_id.as_str(),
+                task.title.as_deref(),
+                task.cwd.as_deref(),
+                task.state.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        tasks,
+        [("call_live", Some("npm run dev"), Some("/work"), "running")]
+    );
+}
+
+#[tokio::test]
 async fn an_announced_child_resolves_once_enqueued_and_streams_into_its_own_log() {
     use crate::runtime::agent::acp_bridge::{AcpPermissionPolicy, NotificationDrain};
     use crate::runtime::agent::acp_codec::{
