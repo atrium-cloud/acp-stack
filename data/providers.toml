@@ -59,8 +59,8 @@
 # on while the row's key lists models there; at most one per row.
 
 [[providers]]
-id = ["nomad"]
-name = "Nomad"
+id = ["roam"]
+name = "Roam"
 agents = ["pi"]
 base_url = "https://services.atrium.cloud/models/v1"
 models_url = "https://services.atrium.cloud/models/v1/models"

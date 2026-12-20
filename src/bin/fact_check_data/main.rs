@@ -26,7 +26,7 @@ const PI_REPO: &str = "earendil-works/pi";
 // Pi's provider doc lists display names, not ids; this source is the id-to-env map Pi runs.
 const PI_ENV_API_KEYS_PATH: &str = "packages/ai/src/env-api-keys.ts";
 // First-party providers registered via a Pi extension rather than Pi's upstream env-api-keys.ts.
-const PI_EXTENSION_FIRST_PARTY_PROVIDERS: &[&str] = &["nomad"];
+const PI_EXTENSION_FIRST_PARTY_PROVIDERS: &[&str] = &["roam"];
 const AMP_ACP_REPO: &str = "tao12345666333/amp-acp";
 // The Amp manual dropped its env-var appendix; the amp-acp adapter README is the
 // document that names the headless credential acp-stack actually injects.
@@ -1130,13 +1130,13 @@ function getApiKeyEnvVars(provider: string): readonly string[] | undefined {
         let mapping = ProviderKeyMapping::from_toml_parts(
             r#"
 [[api_keys]]
-env_var = "NOMAD_API_KEY"
-provider_ids = ["nomad"]
+env_var = "ROAM_API_KEY"
+provider_ids = ["roam"]
 "#,
             r#"
 [[providers]]
-id = ["nomad"]
-name = "Nomad"
+id = ["roam"]
+name = "Roam"
 agents = ["pi"]
 base_url = "https://services.atrium.cloud/models/v1"
 models_url = "https://services.atrium.cloud/models/v1/models"
@@ -1156,7 +1156,7 @@ function getApiKeyEnvVars(provider: string): readonly string[] | undefined {
         check_pi_env_api_keys(&mapping, source, &mut verified, &mut report);
 
         assert!(report.failures.is_empty(), "{:?}", report.failures);
-        assert!(verified.contains("nomad"));
+        assert!(verified.contains("roam"));
     }
 
     #[test]

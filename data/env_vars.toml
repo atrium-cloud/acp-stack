@@ -13,8 +13,8 @@
 # Provider env vars
 
 [[api_keys]]
-env_var = "NOMAD_API_KEY"
-provider_ids = ["nomad"]
+env_var = "ROAM_API_KEY"
+provider_ids = ["roam"]
 companion_env_vars = []
 optional_env_vars = []
 
