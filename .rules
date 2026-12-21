@@ -113,7 +113,7 @@ References:
     - When implementing multi-phase changes, if current repo's main has uncommitted changes, you may (with human permission) make changes on a worktree instead.
     - In a worktree, do not commit. Stage changes only.
     - Preserve commit boundaries as patches, one per planned commit. After each logical unit, snapshot the index with `git write-tree` and write the diff from the previous snapshot (the worktree's base commit for the first patch) to `<repo>-worktrees/<worktree>.patches/NN-<repo>-<slug>.patch`. Keep patch files out of git.
-    - When asked for apply and commit commands, the target repos' main branches must be clean; if one is not, report it and stop. Give the commands interleaved, one pair per planned commit in order: `git -C <repo> apply --index <patch>` followed by `git -C <repo> commit -m "<message>"`, with the message drafted from that patch's diff.
+    - When asked for apply and commit commands, always give them, interleaved, one pair per planned commit in order: `git -C <repo> apply --index <patch>` followed by `git -C <repo> commit -m "<message>"`, with the message drafted from that patch's diff. If a target repo's main branch is not clean, list its dirty paths above the commands.
 - Pre-commit hook
     - Run it as needed if there is one, as it typically runs checks over code changes. It may also fix formatting.
 - Code review
