@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{
-    NewSessionResponse, SessionConfigOption, SessionConfigOptionValue,
+    NewSessionResponse, SessionConfigOption, SessionConfigOptionValue, SessionId,
 };
 
 use crate::config::{AgentConfig, Config};
@@ -35,6 +35,13 @@ use crate::secrets::SecretStore;
 /// Default cap for one provisional discovery session, bounding an agent that
 /// accepts initialize but then hangs.
 pub const DEFAULT_MODELS_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// One worker keeps a kept discovery agent's IO loop and stderr drained between probes.
+const DISCOVERY_PROBE_WORKER_THREADS: usize = 1;
+
+/// Bound on releasing a finished probe session, so an agent that never answers the close cannot
+/// hold up the next probe.
+const DISCOVERY_SESSION_RELEASE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Values codex's `model_reasoning_effort` parser accepts. OpenRouter also reports `max`, which
 /// codex has no variant for; pinning it would fail codex's config parse at startup.
@@ -335,45 +342,289 @@ async fn discover_session_config(
     timeout_duration: Duration,
     probe_endpoints: bool,
 ) -> Result<DiscoveredSessionConfig> {
-    if let Some(path) = fixture_path(FIXTURE_CONFIG_OPTIONS_ENV) {
-        let body = std::fs::read_to_string(&path).map_err(|source| StackError::ConfigRead {
-            path: path.clone(),
-            source,
-        })?;
-        let options: Vec<SessionConfigOption> =
-            serde_json::from_str(&body).map_err(|source| StackError::AgentConfigProvision {
-                path,
-                reason: format!("ACP session config options fixture is invalid: {source}"),
-            })?;
-        return Ok(DiscoveredSessionConfig {
-            response: NewSessionResponse::new("fixture").config_options(options),
-            refreshed_options: None,
-        });
+    if let Some(fixture) = fixture_session_config() {
+        return fixture;
     }
-
-    if let Some(path) = fixture_path(FIXTURE_NEW_SESSION_RESPONSE_ENV) {
-        let body = std::fs::read_to_string(&path).map_err(|source| StackError::ConfigRead {
-            path: path.clone(),
-            source,
-        })?;
-        let response =
-            serde_json::from_str(&body).map_err(|source| StackError::AgentConfigProvision {
-                path,
-                reason: format!("ACP session/new fixture is invalid: {source}"),
-            })?;
-        return Ok(DiscoveredSessionConfig {
-            response,
-            refreshed_options: None,
-        });
-    }
-
     // Fail before the spawn rather than after the harness rejects `session/new`
     // for a reason only it can name.
     if discovery_is_blocked_without_a_model(&config.agent) {
         return Err(missing_model_for_discovery_error(&config.agent));
     }
-
     let env = resolve_agent_env(home, config)?;
+    let (bridge, cwd) = spawn_discovery_agent(home, config, env, probe_endpoints).await?;
+    let discovery = probe_session(&bridge, cwd, &config.agent, model, timeout_duration).await;
+    let shutdown = bridge.terminate_probe().await;
+    match (discovery, shutdown) {
+        (Ok(response), Ok(_)) => Ok(response),
+        (Err(err), Ok(_)) => Err(err),
+        (Ok(_), Err(err)) => Err(err),
+        (Err(discovery_err), Err(teardown_err)) => Err(StackError::AgentInitializeFailed {
+            reason: format!(
+                "model discovery failed: {discovery_err}; probe teardown also failed: {teardown_err}"
+            ),
+        }),
+    }
+}
+
+/// One discovery agent process kept for a whole discovery phase, so a model change probes a new
+/// session in the running process instead of spawning the agent cold again. The process is
+/// replaced when anything it was launched with changes, and dropping the probe terminates it.
+pub struct DiscoveryProbe {
+    runtime: Option<tokio::runtime::Runtime>,
+    live: Option<LiveDiscoveryAgent>,
+}
+
+struct LiveDiscoveryAgent {
+    bridge: AcpBridge,
+    launch: DiscoveryLaunch,
+    cwd: PathBuf,
+    /// The configured model when the process started, which its new sessions boot on.
+    boot_model: Option<String>,
+    /// The previous probe's session, released before the next one opens.
+    last_session: Option<SessionId>,
+}
+
+impl LiveDiscoveryAgent {
+    async fn probe(
+        &mut self,
+        agent: &AgentConfig,
+        model: Option<&str>,
+    ) -> Result<DiscoveredSessionConfig> {
+        if let Some(session_id) = self.last_session.take() {
+            self.release_session(session_id).await;
+        }
+        let discovered = probe_session(
+            &self.bridge,
+            self.cwd.clone(),
+            agent,
+            model,
+            DEFAULT_MODELS_DISCOVERY_TIMEOUT,
+        )
+        .await?;
+        self.last_session = Some(discovered.response.session_id.clone());
+        Ok(discovered)
+    }
+
+    /// Close, else delete, a finished probe session the agent can release. Best-effort: a failure
+    /// is logged and the next probe opens its session regardless.
+    async fn release_session(&self, session_id: SessionId) {
+        let capabilities = self.bridge.capabilities();
+        let close = capabilities.supports_close_session();
+        if !close && !capabilities.supports_delete_session() {
+            return;
+        }
+        let release = async {
+            if close {
+                self.bridge.close_session(session_id).await
+            } else {
+                self.bridge.delete_session(session_id).await
+            }
+        };
+        let reason = match tokio::time::timeout(DISCOVERY_SESSION_RELEASE_TIMEOUT, release).await {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => crate::error::report(&error),
+            Err(_) => format!("no answer within {DISCOVERY_SESSION_RELEASE_TIMEOUT:?}"),
+        };
+        tracing::warn!(
+            agent = %self.launch.config.agent.id,
+            %reason,
+            "discovery could not release its previous probe session"
+        );
+    }
+
+    /// Whether a probe's answer describes `model`: the session booted on it, or the set returned
+    /// its options. A session that booted on another model and got no options back describes
+    /// only that other model. With no model requested the agent's own default is wanted, which a
+    /// process started on a configured model does not boot on.
+    fn describes(
+        &self,
+        agent: &AgentConfig,
+        model: Option<&str>,
+        discovered: &DiscoveredSessionConfig,
+    ) -> bool {
+        let Some(model) = model.filter(|model| !model.trim().is_empty()) else {
+            return self.boot_model.is_none();
+        };
+        discovered.refreshed_options.is_some()
+            || self.boot_model.as_deref() == Some(model)
+            || probe_session_booted_on(agent, model, &discovered.response)
+    }
+
+    fn exited(&self) -> bool {
+        self.bridge.subscribe_exit().borrow().is_some()
+    }
+}
+
+/// What a discovery process was launched with. The model is left out for an agent that takes a
+/// model change over ACP, since that change reaches a running process.
+#[derive(PartialEq)]
+struct DiscoveryLaunch {
+    config: Config,
+    env: HashMap<String, String>,
+}
+
+impl DiscoveryLaunch {
+    fn of(config: &Config, env: &HashMap<String, String>) -> Self {
+        let mut config = config.clone();
+        if !model_applies_from_disk_only(&config.agent) {
+            config.agent.model = None;
+            if let Some(provider) = config.agent.provider.as_mut() {
+                provider.model = None;
+            }
+        }
+        Self {
+            config,
+            env: env.clone(),
+        }
+    }
+}
+
+impl Default for DiscoveryProbe {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DiscoveryProbe {
+    pub fn new() -> Self {
+        Self {
+            runtime: None,
+            live: None,
+        }
+    }
+
+    /// [`fetch_session_config`] against the kept process. A failed probe tears the process down,
+    /// so a retry starts a fresh one.
+    pub fn fetch(
+        &mut self,
+        home: &Path,
+        config: &Config,
+        model: Option<&str>,
+        probe_endpoints: bool,
+    ) -> Result<DiscoveredSessionConfig> {
+        if let Some(fixture) = fixture_session_config() {
+            return fixture;
+        }
+        if discovery_is_blocked_without_a_model(&config.agent) {
+            return Err(missing_model_for_discovery_error(&config.agent));
+        }
+        let env = resolve_agent_env(home, config)?;
+        let launch = DiscoveryLaunch::of(config, &env);
+        let runtime = match self.runtime.take() {
+            Some(runtime) => runtime,
+            None => tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(DISCOVERY_PROBE_WORKER_THREADS)
+                .enable_all()
+                .build()
+                .map_err(|source| StackError::ServeIo { source })?,
+        };
+        let runtime = self.runtime.insert(runtime);
+        if let Some(mut live) = self
+            .live
+            .take_if(|live| live.launch == launch && !live.exited())
+        {
+            match runtime.block_on(live.probe(&config.agent, model)) {
+                Ok(discovered) if live.describes(&config.agent, model, &discovered) => {
+                    self.live = Some(live);
+                    return Ok(discovered);
+                }
+                Ok(_) => terminate_discovery_agent(runtime, live),
+                Err(error) => {
+                    terminate_discovery_agent(runtime, live);
+                    return Err(error);
+                }
+            }
+        }
+        if let Some(outdated) = self.live.take() {
+            terminate_discovery_agent(runtime, outdated);
+        }
+        let (bridge, cwd) =
+            runtime.block_on(spawn_discovery_agent(home, config, env, probe_endpoints))?;
+        let mut live = LiveDiscoveryAgent {
+            bridge,
+            launch,
+            cwd,
+            boot_model: configured_model_value(&config.agent).map(str::to_owned),
+            last_session: None,
+        };
+        match runtime.block_on(live.probe(&config.agent, model)) {
+            Ok(discovered) => {
+                self.live = Some(live);
+                Ok(discovered)
+            }
+            Err(error) => {
+                terminate_discovery_agent(runtime, live);
+                Err(error)
+            }
+        }
+    }
+}
+
+impl Drop for DiscoveryProbe {
+    fn drop(&mut self) {
+        if let (Some(runtime), Some(live)) = (self.runtime.as_ref(), self.live.take()) {
+            terminate_discovery_agent(runtime, live);
+        }
+    }
+}
+
+fn terminate_discovery_agent(runtime: &tokio::runtime::Runtime, live: LiveDiscoveryAgent) {
+    if let Err(error) = runtime.block_on(live.bridge.terminate_probe()) {
+        tracing::warn!(
+            agent = %live.launch.config.agent.id,
+            error = %crate::error::report(&error),
+            "discovery agent teardown failed"
+        );
+    }
+}
+
+fn fixture_session_config() -> Option<Result<DiscoveredSessionConfig>> {
+    if let Some(path) = fixture_path(FIXTURE_CONFIG_OPTIONS_ENV) {
+        return Some(fixture_config_options(path));
+    }
+    let path = fixture_path(FIXTURE_NEW_SESSION_RESPONSE_ENV)?;
+    Some(fixture_new_session_response(path))
+}
+
+fn fixture_config_options(path: PathBuf) -> Result<DiscoveredSessionConfig> {
+    let body = std::fs::read_to_string(&path).map_err(|source| StackError::ConfigRead {
+        path: path.clone(),
+        source,
+    })?;
+    let options: Vec<SessionConfigOption> =
+        serde_json::from_str(&body).map_err(|source| StackError::AgentConfigProvision {
+            path,
+            reason: format!("ACP session config options fixture is invalid: {source}"),
+        })?;
+    Ok(DiscoveredSessionConfig {
+        response: NewSessionResponse::new("fixture").config_options(options),
+        refreshed_options: None,
+    })
+}
+
+fn fixture_new_session_response(path: PathBuf) -> Result<DiscoveredSessionConfig> {
+    let body = std::fs::read_to_string(&path).map_err(|source| StackError::ConfigRead {
+        path: path.clone(),
+        source,
+    })?;
+    let response =
+        serde_json::from_str(&body).map_err(|source| StackError::AgentConfigProvision {
+            path,
+            reason: format!("ACP session/new fixture is invalid: {source}"),
+        })?;
+    Ok(DiscoveredSessionConfig {
+        response,
+        refreshed_options: None,
+    })
+}
+
+/// Spawn the configured agent for discovery and return it with the cwd its sessions open in.
+async fn spawn_discovery_agent(
+    home: &Path,
+    config: &Config,
+    env: HashMap<String, String>,
+    probe_endpoints: bool,
+) -> Result<(AcpBridge, PathBuf)> {
     if probe_endpoints {
         probe_provider_endpoints(home, &config.agent, &env).await;
     }
@@ -383,7 +634,6 @@ async fn discover_session_config(
         .as_ref()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(&config.workspace.root));
-
     let bridge = AcpBridge::spawn(
         home,
         &config.agent,
@@ -398,32 +648,31 @@ async fn discover_session_config(
         None,
     )
     .await?;
-    // One budget covers `session/new` and the model application: the pair is a
-    // single discovery round trip, and a second timeout could leave the probe
-    // running past the first one's expiry.
+    Ok((bridge, cwd))
+}
+
+/// Open one provisional session and apply `model` in it. One budget covers `session/new` and
+/// the model application: the pair is a single discovery round trip, and a second timeout could
+/// leave the probe running past the first one's expiry.
+async fn probe_session(
+    bridge: &AcpBridge,
+    cwd: PathBuf,
+    agent: &AgentConfig,
+    model: Option<&str>,
+    timeout_duration: Duration,
+) -> Result<DiscoveredSessionConfig> {
     let probe = async {
         let (response, _) = bridge.new_session(cwd, Vec::new()).await?;
-        let refreshed_options = apply_probe_model(&bridge, &config.agent, model, &response).await;
+        let refreshed_options = apply_probe_model(bridge, agent, model, &response).await;
         Ok(DiscoveredSessionConfig {
             response,
             refreshed_options,
         })
     };
-    let discovery = match tokio::time::timeout(timeout_duration, probe).await {
+    match tokio::time::timeout(timeout_duration, probe).await {
         Ok(result) => result,
         Err(_) => Err(StackError::AgentInitializeFailed {
             reason: format!("model discovery exceeded the {timeout_duration:?} timeout"),
-        }),
-    };
-    let shutdown = bridge.terminate_probe().await;
-    match (discovery, shutdown) {
-        (Ok(response), Ok(_)) => Ok(response),
-        (Err(err), Ok(_)) => Err(err),
-        (Ok(_), Err(err)) => Err(err),
-        (Err(discovery_err), Err(teardown_err)) => Err(StackError::AgentInitializeFailed {
-            reason: format!(
-                "model discovery failed: {discovery_err}; probe teardown also failed: {teardown_err}"
-            ),
         }),
     }
 }
@@ -449,18 +698,7 @@ async fn apply_probe_model(
         );
         return None;
     }
-    // Adapters advertise their own provider ids, so the probe resolves against the agent-native id
-    // exactly as the CLI resolution sites do: an unmapped provider qualifies nothing, rather than
-    // constraining the match to a canonical id the adapter never advertises.
-    let provider_id = agent
-        .provider
-        .as_ref()
-        .and_then(|provider| agent_provider_id_for_provider_id(&agent.id, &provider.id));
-    let (config_id, resolved) = match resolve_advertised_model_selection(
-        response,
-        provider_id,
-        model,
-    ) {
+    let (config_id, resolved) = match probe_model_selection(agent, model, response) {
         Ok(selection) => selection,
         Err(error) => {
             tracing::warn!(
@@ -472,11 +710,7 @@ async fn apply_probe_model(
             return None;
         }
     };
-    if session_config_option_is_current(
-        response.config_options.as_deref(),
-        &config_id,
-        &SessionConfigOptionValue::value_id(resolved.clone()),
-    ) {
+    if probe_model_selection_is_current(response, &config_id, &resolved) {
         // The session already booted on this model, so its options describe it already.
         return None;
     }
@@ -498,6 +732,45 @@ async fn apply_probe_model(
     // Lax adapters answer with an empty list and carry the refresh only in a notification, which
     // a probe session never reads; their `session/new` options stay the best available snapshot.
     (!applied.config_options.is_empty()).then_some(applied.config_options)
+}
+
+/// The advertised config id and value `model` selects. Adapters advertise their own provider ids,
+/// so the probe resolves against the agent-native id exactly as the CLI resolution sites do: an
+/// unmapped provider qualifies nothing, rather than constraining the match to a canonical id the
+/// adapter never advertises.
+fn probe_model_selection(
+    agent: &AgentConfig,
+    model: &str,
+    response: &NewSessionResponse,
+) -> Result<(String, String)> {
+    let provider_id = agent
+        .provider
+        .as_ref()
+        .and_then(|provider| agent_provider_id_for_provider_id(&agent.id, &provider.id));
+    resolve_advertised_model_selection(response, provider_id, model)
+}
+
+fn probe_model_selection_is_current(
+    response: &NewSessionResponse,
+    config_id: &str,
+    resolved: &str,
+) -> bool {
+    session_config_option_is_current(
+        response.config_options.as_deref(),
+        config_id,
+        &SessionConfigOptionValue::value_id(resolved.to_owned()),
+    )
+}
+
+/// Whether the probe session booted on `model` already.
+fn probe_session_booted_on(
+    agent: &AgentConfig,
+    model: &str,
+    response: &NewSessionResponse,
+) -> bool {
+    probe_model_selection(agent, model, response).is_ok_and(|(config_id, resolved)| {
+        probe_model_selection_is_current(response, &config_id, &resolved)
+    })
 }
 
 /// Spawn the agent for its `initialize` handshake only, capture the advertised

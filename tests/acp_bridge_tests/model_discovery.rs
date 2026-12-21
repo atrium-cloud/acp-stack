@@ -6,7 +6,8 @@ use std::time::Duration;
 use acp_stack::config::{AgentProviderConfig, Config};
 use acp_stack::runtime::agent::acp_bridge::AgentSessionConfigCategory;
 use acp_stack::runtime::agent::model_discovery::{
-    advertised_values_for_category, fetch_session_config_with_timeout,
+    DiscoveredSessionConfig, DiscoveryProbe, advertised_values_for_category,
+    fetch_session_config_with_timeout,
 };
 use agent_client_protocol::v1::schema::{
     NewSessionResponse, SessionConfigKind, SessionConfigOptionCategory,
@@ -269,6 +270,108 @@ async fn an_unadvertised_model_keeps_the_session_new_options() {
     assert_eq!(efforts, MODEL_A_EFFORTS);
 }
 
+fn read_pid(path: &std::path::Path) -> u32 {
+    std::fs::read_to_string(path)
+        .expect("pid written")
+        .trim()
+        .parse()
+        .expect("pid parses")
+}
+
+#[cfg(unix)]
+async fn assert_reaped(pid: u32) {
+    for _ in 0..40 {
+        // SAFETY: signal 0 only probes for the process, it delivers nothing.
+        let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
+        if !alive && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("discovery agent {pid} outlived its probe");
+}
+
+/// A model change in a discovery phase probes a new session in the process the phase already
+/// started, and the process ends with the phase.
+#[cfg(unix)]
+#[test]
+fn a_discovery_phase_keeps_one_agent_process_across_a_model_change() {
+    let _fixture_guard = EnvVarGuard::unset("ACP_STACK_AGENT_CONFIG_OPTIONS_PATH");
+    let tempdir = TempDir::new().expect("tempdir");
+    let pid_path = tempdir.path().join("placebo-agent.pid");
+    let mut config = per_model_effort_config(&["--write-pid"]);
+    config
+        .agent
+        .args
+        .push(pid_path.to_string_lossy().into_owned());
+    config.agent.model = Some(MODEL_A.to_owned());
+    let mut probe = DiscoveryProbe::new();
+
+    let first = probe
+        .fetch(tempdir.path(), &config, Some(MODEL_A), false)
+        .expect("first discovery");
+    let pid = read_pid(&pid_path);
+    config.agent.model = Some(MODEL_B.to_owned());
+    let second = probe
+        .fetch(tempdir.path(), &config, Some(MODEL_B), false)
+        .expect("discovery after the model change");
+
+    let efforts = |discovered: &DiscoveredSessionConfig| {
+        advertised_values_for_category(&discovered.applied(), AgentSessionConfigCategory::Effort)
+            .expect("advertised efforts")
+    };
+    assert_eq!(efforts(&first), MODEL_A_EFFORTS);
+    assert_eq!(efforts(&second), MODEL_B_EFFORTS);
+    assert_eq!(
+        read_pid(&pid_path),
+        pid,
+        "the model change reused the process"
+    );
+    drop(probe);
+    tokio::runtime::Runtime::new()
+        .expect("runtime")
+        .block_on(assert_reaped(pid));
+}
+
+/// A kept process whose sessions boot on model A cannot describe a change it has no options for:
+/// a set the adapter answers with no options, or a skip back to the agent's own default. The phase
+/// starts the agent again for both.
+#[test]
+fn a_change_the_kept_process_cannot_describe_starts_the_agent_again() {
+    let _fixture_guard = EnvVarGuard::unset("ACP_STACK_AGENT_CONFIG_OPTIONS_PATH");
+    for (extra_args, next_model) in [
+        (&["--set-config-option-responds-empty"][..], Some(MODEL_B)),
+        (&[][..], None),
+    ] {
+        let tempdir = TempDir::new().expect("tempdir");
+        let pid_path = tempdir.path().join("placebo-agent.pid");
+        let mut args = extra_args.to_vec();
+        args.push("--write-pid");
+        let mut config = per_model_effort_config(&args);
+        config
+            .agent
+            .args
+            .push(pid_path.to_string_lossy().into_owned());
+        config.agent.model = Some(MODEL_A.to_owned());
+        let mut probe = DiscoveryProbe::new();
+
+        probe
+            .fetch(tempdir.path(), &config, Some(MODEL_A), false)
+            .expect("first discovery");
+        let pid = read_pid(&pid_path);
+        config.agent.model = next_model.map(str::to_owned);
+        probe
+            .fetch(tempdir.path(), &config, next_model, false)
+            .expect("discovery after the model change");
+
+        assert_ne!(
+            read_pid(&pid_path),
+            pid,
+            "a fresh process booted for {next_model:?}"
+        );
+    }
+}
+
 /// The probe child must be reaped on the model-application path too, not just on the
 /// `session/new` paths that already had teardown coverage.
 #[cfg(unix)]
@@ -289,15 +392,5 @@ async fn the_probe_child_is_reaped_after_a_model_application() {
             .expect("discovery");
     assert!(discovered.refreshed_options.is_some(), "the set landed");
 
-    let pid_text = std::fs::read_to_string(&pid_path).expect("pid written");
-    let pid: u32 = pid_text.trim().parse().expect("pid parses");
-    for _ in 0..40 {
-        // SAFETY: signal 0 only probes for the process, it delivers nothing.
-        let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
-        if !alive && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("probe child {pid} outlived the discovery call");
+    assert_reaped(read_pid(&pid_path)).await;
 }

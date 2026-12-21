@@ -18,11 +18,11 @@ use crate::runtime::agent::agent_headless_config::{
 use crate::runtime::agent::config_io::WorkloadHome;
 use crate::runtime::agent::config_options::{SessionConfigOptionSnapshot, project_config_options};
 use crate::runtime::agent::model_discovery::{
-    DiscoveredSessionConfig, advertised_values_for_category, catalog_effort_values,
+    DiscoveredSessionConfig, DiscoveryProbe, advertised_values_for_category, catalog_effort_values,
     catalog_model_values, discovery_is_blocked_without_a_model,
-    effort_value_is_explicit_without_discovery, fetch_session_config,
-    resolve_advertised_model_value, session_new_requires_a_configured_model,
-    validate_advertised_value, validate_catalog_effort_value,
+    effort_value_is_explicit_without_discovery, resolve_advertised_model_value,
+    session_new_requires_a_configured_model, validate_advertised_value,
+    validate_catalog_effort_value,
 };
 use crate::runtime::agent::provider_keys::{CODEX_AGENT_ID, agent_provider_id_for_provider_id};
 use crate::runtime::agent::provider_model_catalog::cached_models;
@@ -488,6 +488,8 @@ fn configure_session_config_lanes(
         // The pre-spawn catalog lane is part of the phase, so the flag is armed
         // before it, not before the loop.
         reset_discovery_prompt_issued();
+        // One agent process serves every probe of the phase and ends with it.
+        let mut probe = DiscoveryProbe::new();
         crate::runtime::agent::provider_model_catalog::refresh_provider_models_best_effort_blocking(
             home, config,
         );
@@ -549,6 +551,7 @@ fn configure_session_config_lanes(
             })?;
             let probe_model = configured_model_value(config);
             match fetch_session_config_with_retry(
+                &mut probe,
                 home,
                 config,
                 probe_model.as_deref(),
@@ -615,6 +618,7 @@ fn configure_session_config_lanes(
             set_effort && !catalog_effort_lane,
         );
         let mut phase = DiscoveryPhase {
+            probe,
             args,
             home,
             config_path,
@@ -809,6 +813,7 @@ enum Lane {
 /// The discovery phase's own state: the two advertisements the lanes read, the
 /// lane liveness flags, and the pre-phase override map every close diffs against.
 struct DiscoveryPhase<'a> {
+    probe: DiscoveryProbe,
     args: &'a InitArgs,
     home: &'a Path,
     config_path: &'a Path,
@@ -966,6 +971,7 @@ impl DiscoveryPhase<'_> {
         // The model just chosen, so the refreshed effort list belongs to it.
         let chosen_model = configured_model_value(config);
         let probed = fetch_session_config_with_retry(
+            &mut self.probe,
             home,
             config,
             chosen_model.as_deref(),
@@ -1399,6 +1405,7 @@ fn revised_selection<'a>(answer: &'a RevisedAnswer, values: &[String]) -> Result
 /// session is a process spawn against a harness that may still be settling, so a
 /// single refusal is not yet evidence that a lane has to be withdrawn.
 fn fetch_session_config_with_retry(
+    probe: &mut DiscoveryProbe,
     home: &Path,
     config: &Config,
     model: Option<&str>,
@@ -1407,7 +1414,7 @@ fn fetch_session_config_with_retry(
 ) -> Result<DiscoveredSessionConfig> {
     retry_discovery_probe(
         // A hosted init runs inside `acps init serve`, so its discovery probes like a serve's.
-        |_| fetch_session_config(home, config, model, prompt::hosted_driver_active()),
+        |_| probe.fetch(home, config, model, prompt::hosted_driver_active()),
         |attempt, error, delay| {
             tracing::warn!(
                 agent = %config.agent.id,
@@ -1593,6 +1600,7 @@ pub(super) fn verify_agent_acp_connection(
         }
     }
     fetch_session_config_with_retry(
+        &mut DiscoveryProbe::new(),
         home,
         config,
         configured_model_value(config).as_deref(),
