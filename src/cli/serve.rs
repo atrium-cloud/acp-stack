@@ -76,6 +76,7 @@ pub(super) fn run_serve(args: ServeArgs, mode: ServeMode) -> Result<()> {
 }
 
 fn run_serve_with_euid(args: ServeArgs, mode: ServeMode, process_euid: u32) -> Result<()> {
+    let serve_started = std::time::Instant::now();
     if args.allow_root() && mode != ServeMode::Dev {
         return Err(StackError::InvalidParam {
             field: "--allow-root",
@@ -392,6 +393,11 @@ fn run_serve_with_euid(args: ServeArgs, mode: ServeMode, process_euid: u32) -> R
         }
         eprintln!("acps serve: listening on {local}");
         eprintln!("acps serve: local socket at {}", socket_path.display());
+        tracing::info!(
+            target: crate::tracing_init::LATENCY_TARGET,
+            elapsed_ms = u64::try_from(serve_started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "acp-stack serve ready"
+        );
         let agent_supervisor = app_state.agent_supervisor.clone();
         let agent_targets = app_state.agent_targets.clone();
 
