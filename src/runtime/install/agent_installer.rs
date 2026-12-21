@@ -645,6 +645,7 @@ pub(super) fn final_verification(
     mut rows: Vec<InstallerRowDraft>,
 ) -> InstallerSequenceResult {
     let started_at = current_timestamp();
+    let started = std::time::Instant::now();
     let outcome = (|| {
         let path = resolve_creates(&agent.command, host, &[dest_dir]).ok_or_else(|| {
             StackError::AgentInstallerCreatesMissing {
@@ -662,6 +663,7 @@ pub(super) fn final_verification(
         verify_workload_reachable(host, &commands)?;
         Ok(InstallerOutcome::Installed { path, sha256 })
     })();
+    crate::runtime::install::log_install_phase(&agent.id, "final_verification", started);
     if let Err(error) = &outcome {
         rows.push(InstallerRowDraft::verification_failed(started_at, error));
     }
@@ -780,6 +782,13 @@ pub(crate) fn verify_binary_spawns(
     host: &HostExec,
     extra_path_dirs: &[&Path],
 ) -> Result<()> {
+    let started = std::time::Instant::now();
+    let verified = spawn_gate(path, host, extra_path_dirs);
+    crate::runtime::install::log_install_phase(&path.display().to_string(), "spawn_gate", started);
+    verified
+}
+
+fn spawn_gate(path: &Path, host: &HostExec, extra_path_dirs: &[&Path]) -> Result<()> {
     use crate::runtime::process_runner::kill_process_group;
     verify_executable_header(path)?;
     let mut command = version_probe_command(path, host, extra_path_dirs)?;
@@ -858,6 +867,17 @@ pub(crate) fn probe_binary_version(
     host: &HostExec,
     extra_path_dirs: &[&Path],
 ) -> Option<String> {
+    let started = std::time::Instant::now();
+    let version = version_probe(path, host, extra_path_dirs);
+    crate::runtime::install::log_install_phase(
+        &path.display().to_string(),
+        "version_probe",
+        started,
+    );
+    version
+}
+
+fn version_probe(path: &Path, host: &HostExec, extra_path_dirs: &[&Path]) -> Option<String> {
     use crate::runtime::process_runner::{
         join_reader_bounded, kill_process_group, spawn_capped_reader, wait_with_timeout,
     };

@@ -38,7 +38,9 @@ pub(crate) fn install_resolved_capture_with_archives(
     progress: Option<&InstallProgress<'_>>,
 ) -> InstallerSequenceResult {
     // Before the prerequisite checks below, which look for `npm` and recipe tools like `node`.
+    let started = std::time::Instant::now();
     crate::runtime::node_runtime::ensure_before_install(host.home());
+    crate::runtime::install::log_install_phase(&agent.id, "installer_node_runtime_ensure", started);
     let mut rows = Vec::new();
     let installer_env = HashMap::new();
     // An operator adapter override turns the entry adapter-kind, so the sequencing below drives the operator's adapter alongside the managed harness recipe.
@@ -579,6 +581,7 @@ pub(super) fn run_guarded_install_step(
 ) -> StepResult {
     let run_id =
         progress.and_then(|progress| begin_tracked_step(progress, step_label, Some(method)));
+    let started = std::time::Instant::now();
     let step = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
         Ok(step) => step,
         Err(payload) => {
@@ -602,6 +605,7 @@ pub(super) fn run_guarded_install_step(
             std::panic::resume_unwind(payload);
         }
     };
+    crate::runtime::install::log_install_phase(step_label, method, started);
     let mut step = step;
     if let Some(progress) = progress {
         finalize_tracked_step(progress, run_id, &mut step.row);

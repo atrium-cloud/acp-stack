@@ -118,6 +118,8 @@ pub(super) struct InitServeArgs {
 }
 
 pub(super) fn run_init_serve(args: InitServeArgs) -> Result<()> {
+    // A hosted init has no terminal to clutter, and its install timings feed the create flow.
+    crate::tracing_init::enable_latency_lines();
     let token = resolve_bootstrap_token(&args)?;
     let idle_timeout = parse_optional_duration(&args.idle_timeout, "idle timeout")?;
     let max_lifetime = args

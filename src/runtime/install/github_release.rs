@@ -237,18 +237,87 @@ pub fn install_given_archive(
 ) -> Result<GithubReleaseOutcome> {
     let mut log = LogBuf::new();
     let host = archive.host();
-    let bytes = download_given_archive(archive, &host)?;
-    log.line(format!(
-        "downloaded and verified {} bytes from {host}",
-        bytes.len()
-    ));
+    let started = std::time::Instant::now();
+    let bytes = match read_placed_archive(archive, home) {
+        Some(bytes) => {
+            crate::runtime::install::log_install_phase(spec.binary_name, "archive_read", started);
+            log.line(format!("read and verified {} placed bytes", bytes.len()));
+            bytes
+        }
+        None => {
+            let bytes = download_given_archive(archive, &host)?;
+            crate::runtime::install::log_install_phase(spec.binary_name, "archive_fetch", started);
+            log.line(format!(
+                "downloaded and verified {} bytes from {host}",
+                bytes.len()
+            ));
+            bytes
+        }
+    };
+    let started = std::time::Instant::now();
     let binary_path = place_asset(&spec, &bytes, version, dest_dir, home, &mut log)?;
+    crate::runtime::install::log_install_phase(spec.binary_name, "extract", started);
     Ok(GithubReleaseOutcome {
         binary_path,
         log: log.into_string(),
         asset_name: host,
         release_tag: version.to_owned(),
     })
+}
+
+/// The archive a provisioning step placed under its sha256, when the bytes there are exactly the
+/// ones `archive` names. Anything else falls back to the download, so a missing, partial, or
+/// substituted file costs only the download it was meant to save.
+fn read_placed_archive(archive: &GivenArchive, home: &Path) -> Option<Vec<u8>> {
+    let path = crate::runtime::install::placed_agent_archives_dir(home)
+        .join(archive.sha256.to_ascii_lowercase());
+    let read = || -> std::io::Result<Option<Vec<u8>>> {
+        use std::io::Read;
+        let file = fs::File::open(&path)?;
+        let length = file.metadata()?.len();
+        if length != archive.byte_size {
+            tracing::warn!(path = %path.display(), length, expected = archive.byte_size, "placed agent archive has the wrong size; downloading it");
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        file.take(archive.byte_size.saturating_add(1))
+            .read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    };
+    let bytes = match read() {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "placed agent archive is unreadable; downloading it");
+            return None;
+        }
+    };
+    match verify_archive_bytes(archive, &bytes) {
+        Ok(()) => Some(bytes),
+        Err(reason) => {
+            tracing::warn!(path = %path.display(), %reason, "placed agent archive does not match; downloading it");
+            None
+        }
+    }
+}
+
+/// Whether `bytes` are exactly `archive`'s declared size and sha256.
+fn verify_archive_bytes(archive: &GivenArchive, bytes: &[u8]) -> std::result::Result<(), String> {
+    if bytes.len() as u64 != archive.byte_size {
+        return Err(format!(
+            "the body is not the expected {} bytes",
+            archive.byte_size
+        ));
+    }
+    let actual = format!("{:x}", Sha256::digest(bytes));
+    if !actual.eq_ignore_ascii_case(&archive.sha256) {
+        return Err(format!(
+            "sha256 {actual} does not match the expected {}",
+            archive.sha256
+        ));
+    }
+    Ok(())
 }
 
 /// Fetch with no runtime credentials, bounded by the declared size, and verified before any
@@ -288,19 +357,7 @@ fn download_given_archive(archive: &GivenArchive, host: &str) -> Result<Vec<u8>>
         .take(archive.byte_size.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|source| fetch_failed(format!("reading the body failed: {}", source.kind())))?;
-    if bytes.len() as u64 != archive.byte_size {
-        return Err(rejected(format!(
-            "the body is not the expected {} bytes",
-            archive.byte_size
-        )));
-    }
-    let actual = format!("{:x}", Sha256::digest(&bytes));
-    if !actual.eq_ignore_ascii_case(&archive.sha256) {
-        return Err(rejected(format!(
-            "sha256 {actual} does not match the expected {}",
-            archive.sha256
-        )));
-    }
+    verify_archive_bytes(archive, &bytes).map_err(rejected)?;
     Ok(bytes)
 }
 

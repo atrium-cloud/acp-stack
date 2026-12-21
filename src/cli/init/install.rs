@@ -590,6 +590,53 @@ binary_name = "bundle-cli"
     }
 
     #[test]
+    fn a_placed_archive_installs_without_a_download() {
+        use crate::runtime::install::agent_updater::tests::{archive_body, serve_archive, tar_gz};
+        let home = tempfile::tempdir().expect("home");
+        let store = StateStore::open(home.path().join("state.sqlite")).expect("state");
+        store.migrate().expect("migrate");
+        let config = config_for("bundle-cli", "bundle-cli", home.path());
+        let bundle = tar_gz(&[("bundle-cli/bundle-cli", b"#!/bin/sh\n", 0o755)]);
+        let mut archive = archive_body(&serve_archive(bundle.clone()), &bundle);
+        // Nothing answers at this URL, so only the placed file can satisfy the install.
+        archive["url"] = serde_json::json!("https://127.0.0.1:9/archive.tar.gz");
+        let install = || {
+            let components = serde_json::from_value(serde_json::json!({
+                "harness": { "version": "v2.0.0", "archive": archive }
+            }))
+            .expect("agent_components");
+            install_configured_agent(
+                home.path(),
+                &config,
+                &registry(),
+                &store,
+                &HarnessInstall::Install,
+                Some(&components),
+            )
+        };
+        let placed_dir = crate::runtime::install::placed_agent_archives_dir(home.path());
+        std::fs::create_dir_all(&placed_dir).expect("placed dir");
+        let placed = placed_dir.join(archive["sha256"].as_str().expect("sha256"));
+
+        std::fs::write(&placed, b"not the archive").expect("place wrong bytes");
+        assert!(
+            matches!(install(), Err(StackError::AgentArchiveFetch { .. })),
+            "a placed file with other bytes falls back to the download"
+        );
+
+        std::fs::write(&placed, &bundle).expect("place archive");
+        install().expect("install from the placed archive");
+        let rows = store
+            .latest_successful_installer_runs_for_agent("bundle-cli")
+            .expect("rows");
+        assert_eq!(rows[0].version.as_deref(), Some("v2.0.0"));
+        assert!(
+            local_bin_dir(home.path()).join("bundle-cli").exists(),
+            "the placed archive was extracted"
+        );
+    }
+
+    #[test]
     fn a_resumed_install_is_skipped_only_when_its_binaries_match_the_choice() {
         let home = tempfile::tempdir().expect("home");
         let store = StateStore::open(home.path().join("state.sqlite")).expect("state");

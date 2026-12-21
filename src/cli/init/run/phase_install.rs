@@ -5,6 +5,7 @@ use crate::runtime::install::agent_installer::{
 use crate::runtime::install::install_ownership::{
     BinaryOwnership, ComponentRole, InstallComponent,
 };
+use crate::runtime::install::log_install_phase;
 use crate::runtime::process_runner::HostExec;
 
 /// Step: agent_install. Installs the configured agent if requested.
@@ -64,14 +65,20 @@ pub(super) fn run_agent_install_step(flow: &mut InitFlow) -> Result<()> {
             )
         },
         || {
+            let agent_id = config.agent.id.clone();
+            let started = std::time::Instant::now();
             if !args.skip_workspace_init() {
                 crate::runtime::workspace_sources::workspace_init::prepare_workspace_base_dirs(
                     &config.workspace,
                 )?;
             }
+            log_install_phase(&agent_id, "workspace_dirs", started);
             // Run ahead of the installer's own call so the operator sees the Node outcome;
             // the installer then takes the offline fast path.
+            let started = std::time::Instant::now();
             prepare_node_runtime(home, output_mode);
+            log_install_phase(&agent_id, "node_runtime_ensure", started);
+            let started = std::time::Instant::now();
             let plan = plan_existing_agent(
                 args,
                 install_interactive,
@@ -83,6 +90,7 @@ pub(super) fn run_agent_install_step(flow: &mut InitFlow) -> Result<()> {
                 &init_run.id,
                 home,
             )?;
+            log_install_phase(&agent_id, "existing_binaries_plan", started);
             let config = &*config;
             // Snapshot before and after so the payload lists exactly the installer rows this
             // attempt produced.
@@ -121,6 +129,7 @@ pub(super) fn run_agent_install_step(flow: &mut InitFlow) -> Result<()> {
                 },
                 || install_started.elapsed(),
             )?;
+            log_install_phase(&agent_id, "install", install_started);
             let label = outcome.label();
             let path = outcome.path().display().to_string();
             let new_installer_run_ids: Vec<String> = store
