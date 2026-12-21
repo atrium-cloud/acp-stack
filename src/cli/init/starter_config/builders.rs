@@ -80,13 +80,19 @@ pub(crate) fn reject_starter_only_args_for_existing_config(
     reject_sandbox_identity_args_for_existing_config(args)
 }
 
-/// The workload identity and network requirement stage into a fresh starter
-/// config only, for the same reason as extension declarations.
+/// The workload identity, its environment, the network requirement, and local session auth stage
+/// into a fresh starter config only, for the same reason as extension declarations.
 pub(crate) fn reject_sandbox_identity_args_for_existing_config(args: &InitArgs) -> Result<()> {
     let field = if args.prompt_sandbox_workload_user.is_some() {
         "sandbox_workload_user"
     } else if args.prompt_sandbox_require_network_provider {
         "sandbox_require_network_provider"
+    } else if !args.prompt_sandbox_workload_path_prepend.is_empty() {
+        "sandbox_workload_path_prepend"
+    } else if !args.prompt_sandbox_workload_env.is_empty() {
+        "sandbox_workload_env"
+    } else if args.prompt_local_session_auth.is_some() {
+        "local_session_auth"
     } else {
         return Ok(());
     };
@@ -236,6 +242,8 @@ fn sandbox_from_args(args: &InitArgs) -> Result<SandboxConfig> {
         mask_files: union_sandbox_mask_files(Vec::new(), &args.prompt_sandbox_mask_files)?,
         workload_user: args.prompt_sandbox_workload_user.clone(),
         require_network_provider: args.prompt_sandbox_require_network_provider,
+        workload_path_prepend: args.prompt_sandbox_workload_path_prepend.clone(),
+        workload_env: args.prompt_sandbox_workload_env.clone(),
         ..SandboxConfig::default()
     })
 }
@@ -330,7 +338,10 @@ pub(crate) fn starter_config(args: &InitArgs) -> Result<String> {
         dependencies: Default::default(),
         mcp: mcp_from_args(args)?,
         skills: Default::default(),
-        local: Default::default(),
+        local: config::LocalConfig {
+            session_auth: args.prompt_local_session_auth.unwrap_or_default(),
+            ..Default::default()
+        },
         // Declared at init start so every sandboxed spawn from the first
         // tracked step onward sees the declaration. Note the behavior change
         // this implies: with a network-provider declared here, every sandboxed

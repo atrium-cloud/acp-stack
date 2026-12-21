@@ -199,6 +199,17 @@ pub(super) struct StartInitRequest {
     /// The starter config's `[workspace.sandbox].require_network_provider`.
     /// Applies only when creating a starter config. Absent → false.
     sandbox_require_network_provider: Option<bool>,
+    /// The starter config's `[workspace.sandbox].workload_path_prepend`. Applies only when
+    /// creating a starter config.
+    #[serde(default)]
+    sandbox_workload_path_prepend: Vec<String>,
+    /// The starter config's `[workspace.sandbox.workload_env]`. Applies only when creating a
+    /// starter config.
+    #[serde(default)]
+    sandbox_workload_env: std::collections::BTreeMap<String, String>,
+    /// The starter config's `[local].session_auth`. Applies only when creating a starter
+    /// config. Absent leaves the schema default (`session-key`).
+    local_session_auth: Option<config::LocalSessionAuth>,
     #[serde(default)]
     data_sources: Vec<DataSourceRequest>,
     /// Continue the most recent unfinished or failed run instead of starting a
@@ -790,6 +801,9 @@ impl StartInitRequest {
         args.prompt_sandbox_workload_user = self.sandbox_workload_user;
         args.prompt_sandbox_require_network_provider =
             self.sandbox_require_network_provider.unwrap_or(false);
+        args.prompt_sandbox_workload_path_prepend = self.sandbox_workload_path_prepend;
+        args.prompt_sandbox_workload_env = self.sandbox_workload_env;
+        args.prompt_local_session_auth = self.local_session_auth;
         args.prompt_data_sources = self
             .data_sources
             .into_iter()

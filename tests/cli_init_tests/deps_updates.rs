@@ -186,3 +186,68 @@ fn init_deps_apply_skips_system_scope_without_sudo_and_continues() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].status, "privilege_required");
 }
+
+/// A hosted init stages the workload environment and local session auth into its starter config,
+/// so the import that later adds the Computer's dependencies differs only in `[dependencies]` and
+/// takes effect without a restart.
+#[test]
+fn a_dependencies_import_over_a_hosted_starter_config_needs_no_restart() {
+    use crate::common::api::{ADMIN_KEY, ServerHarness};
+    use acp_stack::config::{DependencyEntry, DependencyInstallAction, LocalSessionAuth};
+
+    let server = crate::provider_check::InitServer::spawn();
+    let mut body = server.deferred_credential_body(false);
+    body["sandbox_workload_path_prepend"] = serde_json::json!(["/opt/tools/bin"]);
+    body["sandbox_workload_env"] = serde_json::json!({ "UV_PYTHON_PREFERENCE": "only-managed" });
+    body["local_session_auth"] = serde_json::json!("keyless");
+    let session_id = server.start(body);
+    server.completed(&session_id);
+
+    let written = fs::read_to_string(server.config_path()).expect("init wrote its config");
+    let mut config = load_config_from_str(&written).expect("init config validates");
+    assert_eq!(
+        config.workspace.sandbox.workload_path_prepend,
+        ["/opt/tools/bin"]
+    );
+    assert_eq!(
+        config.workspace.sandbox.workload_env["UV_PYTHON_PREFERENCE"],
+        "only-managed"
+    );
+    assert_eq!(config.local.session_auth, LocalSessionAuth::Keyless);
+    let store = StateStore::open(default_state_path(server.home())).expect("init state");
+    assert!(
+        store.auth_key_pair_present().expect("verifier read"),
+        "keyless local auth still mints the session and admin verifiers"
+    );
+
+    let runtime = tokio::runtime::Runtime::new().expect("runtime");
+    let harness = runtime.block_on(ServerHarness::spawn_with_unmodified_workspace(
+        config.clone(),
+    ));
+    // The serve process runs on the file init wrote, byte for byte.
+    fs::write(&harness.config_path, &written).expect("place the init config");
+    config.dependencies.commands.push(DependencyEntry {
+        name: "uv".to_owned(),
+        required: false,
+        feature: None,
+        install: Some(DependencyInstallAction {
+            shell: "true".to_owned(),
+            creates: Some("uv".to_owned()),
+            scope: DependencyInstallScope::User,
+            timeout_secs: None,
+        }),
+    });
+    let imported: serde_json::Value = runtime.block_on(async {
+        reqwest::Client::new()
+            .post(format!("{}/v1/config/import", harness.base_url))
+            .header("Authorization", format!("Bearer {ADMIN_KEY}"))
+            .body(config.to_canonical_toml().expect("canonical config"))
+            .send()
+            .await
+            .expect("config import")
+            .json()
+            .await
+            .expect("config import json")
+    });
+    assert_eq!(imported["data"]["restart_required"], false, "{imported}");
+}

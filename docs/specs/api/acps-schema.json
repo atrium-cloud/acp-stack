@@ -1952,6 +1952,33 @@
             ],
             "description": "The starter config's `[workspace.sandbox].require_network_provider`.\nApplies only when creating a starter config. Absent → false."
           },
+          "sandbox_workload_path_prepend": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The starter config's `[workspace.sandbox].workload_path_prepend`. Applies only when\ncreating a starter config.",
+            "default": []
+          },
+          "sandbox_workload_env": {
+            "type": "object",
+            "default": {},
+            "description": "The starter config's `[workspace.sandbox.workload_env]`. Applies only when creating a\nstarter config.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "local_session_auth": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/request/LocalSessionAuth"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The starter config's `[local].session_auth`. Applies only when creating a starter\nconfig. Absent leaves the schema default (`session-key`)."
+          },
           "data_sources": {
             "type": "array",
             "items": {

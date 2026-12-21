@@ -1122,6 +1122,34 @@ fn hosted_sandbox_mask_files_are_rejected_against_an_existing_config() {
 }
 
 #[test]
+fn hosted_workload_environment_and_local_auth_are_rejected_against_an_existing_config() {
+    let staged: [fn(&mut InitArgs); 3] = [
+        |args| args.prompt_sandbox_workload_path_prepend = vec!["/opt/tools/bin".to_owned()],
+        |args| {
+            args.prompt_sandbox_workload_env =
+                [("UV_PYTHON_PREFERENCE".to_owned(), "only-managed".to_owned())].into()
+        },
+        |args| args.prompt_local_session_auth = Some(crate::config::LocalSessionAuth::Keyless),
+    ];
+    for (stage, field) in staged.into_iter().zip([
+        "sandbox_workload_path_prepend",
+        "sandbox_workload_env",
+        "local_session_auth",
+    ]) {
+        let mut args = parse_init_args(&["--agent", "placebo"]);
+        stage(&mut args);
+        let error = reject_starter_only_args_for_existing_config(&args, false)
+            .expect_err("declarations against an existing config must be rejected");
+        assert!(
+            matches!(error, StackError::InitStarterConfigOnly { field: rejected } if rejected == field),
+            "{field}: {error}"
+        );
+        reject_starter_only_args_for_existing_config(&args, true)
+            .expect("a starter config accepts the declaration");
+    }
+}
+
+#[test]
 fn resume_ignores_redeclared_sandbox_masks_against_an_existing_config() {
     let mut args = parse_init_args(&["--agent", "placebo", "--resume"]);
     args.prompt_sandbox_mask_paths = vec!["/var/lib/network-egress".to_owned()];

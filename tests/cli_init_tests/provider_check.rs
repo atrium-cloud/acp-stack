@@ -22,7 +22,7 @@ const SESSION_TIMEOUT: Duration = Duration::from_secs(90);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// One `acps init serve` process over a temp HOME, killed on drop.
-struct InitServer {
+pub(crate) struct InitServer {
     child: Child,
     base_url: String,
     http: reqwest::blocking::Client,
@@ -32,7 +32,7 @@ struct InitServer {
 }
 
 impl InitServer {
-    fn spawn() -> Self {
+    pub(crate) fn spawn() -> Self {
         let tempdir = tempfile::tempdir().expect("tempdir");
         let shim = tempdir.path().join("credential-gated-placebo");
         write_credential_gated_placebo(&shim);
@@ -101,7 +101,7 @@ impl InitServer {
         )
     }
 
-    fn start(&self, body: Value) -> String {
+    pub(crate) fn start(&self, body: Value) -> String {
         let started = self.post("/v1/init/sessions", body);
         started["session_id"]
             .as_str()
@@ -175,14 +175,23 @@ impl InitServer {
         })
     }
 
-    fn completed(&self, session_id: &str) -> Value {
+    pub(crate) fn completed(&self, session_id: &str) -> Value {
         self.advance(session_id, |status| {
             status["status"] == "completed_awaiting_ack"
         })
     }
 
+    pub(crate) fn home(&self) -> &Path {
+        self._tempdir.path()
+    }
+
+    /// The config the session wrote under the server's HOME.
+    pub(crate) fn config_path(&self) -> PathBuf {
+        self.home().join(".config/acp-stack/acps-config.toml")
+    }
+
     /// A provider-backed agent whose credential arrives by deposit after the session starts.
-    fn deferred_credential_body(&self, provider_check: bool) -> Value {
+    pub(crate) fn deferred_credential_body(&self, provider_check: bool) -> Value {
         let mut extensions = Map::new();
         extensions.insert(
             CREDENTIAL_NAMESPACE.to_owned(),

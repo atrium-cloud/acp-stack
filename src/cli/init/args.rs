@@ -482,6 +482,18 @@ pub struct InitArgs {
     /// staged as the starter config's `[workspace.sandbox].require_network_provider`.
     #[arg(skip)]
     pub(super) prompt_sandbox_require_network_provider: bool,
+    /// From the hosted start request (`sandbox_workload_path_prepend`), staged as the starter
+    /// config's `[workspace.sandbox].workload_path_prepend`.
+    #[arg(skip)]
+    pub(super) prompt_sandbox_workload_path_prepend: Vec<String>,
+    /// From the hosted start request (`sandbox_workload_env`), staged as the starter config's
+    /// `[workspace.sandbox.workload_env]`.
+    #[arg(skip)]
+    pub(super) prompt_sandbox_workload_env: std::collections::BTreeMap<String, String>,
+    /// From the hosted start request (`local_session_auth`), staged as the starter config's
+    /// `[local].session_auth`.
+    #[arg(skip)]
+    pub(super) prompt_local_session_auth: Option<crate::config::LocalSessionAuth>,
     /// Resume the most recent non-terminal init run. With `--run-id`, resume
     /// the specified run. Conflicts with `--fresh`.
     #[arg(long, conflicts_with = "fresh")]
@@ -587,6 +599,9 @@ impl Default for InitArgs {
             prompt_sandbox_mask_paths: Vec::new(),
             prompt_sandbox_mask_files: Vec::new(),
             prompt_sandbox_workload_user: None,
+            prompt_sandbox_workload_path_prepend: Vec::new(),
+            prompt_sandbox_workload_env: std::collections::BTreeMap::new(),
+            prompt_local_session_auth: None,
             prompt_sandbox_require_network_provider: false,
             skip_testflight: false,
             standard_agent_work_deps: false,
