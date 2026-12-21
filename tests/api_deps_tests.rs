@@ -49,6 +49,51 @@ fn deps_apply_running(reader: &StateStore) -> bool {
         .is_empty()
 }
 
+async fn import_config(harness: &ServerHarness, toml: String) -> serde_json::Value {
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/config/import", harness.base_url))
+        .header("Authorization", format!("Bearer {ADMIN_KEY}"))
+        .body(toml)
+        .send()
+        .await
+        .expect("config import request");
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.expect("config import json")
+}
+
+#[tokio::test]
+async fn a_dependencies_only_import_is_live_without_a_restart() {
+    let harness = ServerHarness::spawn().await;
+    let current = std::fs::read_to_string(&harness.config_path).expect("read config");
+    let mut config = acp_stack::config::load_config_from_str(&current).expect("parse config");
+    config.dependencies = config_with_slow_install().dependencies;
+    let with_dependency = config.to_canonical_toml().expect("canonical config");
+
+    let body = import_config(&harness, with_dependency.clone()).await;
+    assert_eq!(body["data"]["restart_required"], false, "{body}");
+    let deps: serde_json::Value = reqwest::Client::new()
+        .get(format!("{}/v1/deps", harness.base_url))
+        .header("Authorization", format!("Bearer {SESSION_KEY}"))
+        .send()
+        .await
+        .expect("deps request")
+        .json()
+        .await
+        .expect("deps json");
+    assert_eq!(
+        deps["data"]["dependencies"][0]["name"], "acps-deps-apply-probe",
+        "{deps}"
+    );
+
+    let other_change = with_dependency.replace(
+        r#"public_url = "https://agent.example.com""#,
+        r#"public_url = "https://updated.example.com""#,
+    );
+    assert_ne!(other_change, with_dependency);
+    let body = import_config(&harness, other_change).await;
+    assert_eq!(body["data"]["restart_required"], true, "{body}");
+}
+
 #[tokio::test]
 async fn deps_apply_does_not_block_unrelated_requests() {
     let harness = ServerHarness::spawn_with_config(config_with_slow_install()).await;

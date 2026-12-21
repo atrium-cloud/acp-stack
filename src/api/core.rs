@@ -309,10 +309,15 @@ impl AppState {
         *self.local_session_auth.write().await = value;
     }
 
-    pub(crate) async fn refresh_array_runtime_from_disk(&self) -> Result<Config> {
-        let config = self.runtime_config.get_or_load(|| {
+    /// The on-disk config, reloaded only when one of its files changed since the last read.
+    pub(crate) fn live_config(&self) -> Result<Config> {
+        self.runtime_config.get_or_load(|| {
             load_runtime_config_from_disk(&self.runtime_paths.config_path, &self.runtime_paths.home)
-        })?;
+        })
+    }
+
+    pub(crate) async fn refresh_array_runtime_from_disk(&self) -> Result<Config> {
+        let config = self.live_config()?;
         self.agent_targets.sync_targets_from_config(&config);
         self.array_enabled
             .store(config.array.enabled, Ordering::Relaxed);

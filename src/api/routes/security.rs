@@ -111,7 +111,7 @@ pub(crate) async fn security_check_handler(
             })
             .await?;
     let dependency_report = crate::runtime::dependencies::deps::check_dependencies(
-        &state.config,
+        &state.live_config()?,
         &state.runtime_paths.home,
     );
     let dependency_failures = crate::security::dependency_security_failures(&dependency_report);

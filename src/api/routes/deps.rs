@@ -19,20 +19,21 @@ use crate::state::{
 pub(crate) async fn deps_get_handler(
     State(state): State<AppState>,
 ) -> std::result::Result<ApiSuccess<crate::runtime::dependencies::deps::DepsReport>, StackError> {
-    Ok(ApiSuccess::new(
-        crate::runtime::dependencies::deps::check_dependencies(
-            &state.config,
-            &state.runtime_paths.home,
-        ),
-    ))
+    deps_report(&state)
 }
 
 pub(crate) async fn deps_check_handler(
     State(state): State<AppState>,
 ) -> std::result::Result<ApiSuccess<crate::runtime::dependencies::deps::DepsReport>, StackError> {
+    deps_report(&state)
+}
+
+fn deps_report(
+    state: &AppState,
+) -> std::result::Result<ApiSuccess<crate::runtime::dependencies::deps::DepsReport>, StackError> {
     Ok(ApiSuccess::new(
         crate::runtime::dependencies::deps::check_dependencies(
-            &state.config,
+            &state.live_config()?,
             &state.runtime_paths.home,
         ),
     ))
@@ -76,7 +77,8 @@ pub(crate) async fn deps_apply_handler(
     body: Option<Json<DepsApplyBody>>,
 ) -> std::result::Result<ApiSuccess<DepsApplyResponse>, StackError> {
     let Json(payload) = body.unwrap_or_default();
-    let candidates = candidates_for(&state.config, payload.feature.as_deref());
+    let config = state.live_config()?;
+    let candidates = candidates_for(&config, payload.feature.as_deref());
     let summaries: Vec<String> = candidates.iter().map(candidate_summary_line).collect();
     if !payload.confirmation {
         return Ok(ApiSuccess::new(DepsApplyResponse {
@@ -109,7 +111,6 @@ pub(crate) async fn deps_apply_handler(
             apply_run_id: running.map(|run| run.id).unwrap_or_default(),
         });
     };
-    let config = state.config.clone();
     let feature = payload.feature.clone();
     let store_handle = state.state.clone();
     // Boot-time home, moved into the blocking task so the apply shell env uses the

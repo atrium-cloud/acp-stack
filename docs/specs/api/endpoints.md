@@ -290,7 +290,8 @@ The API withholds secret values from every response. Auth keys live outside the 
 
 - Tier: `admin`
 - Request: canonical TOML; supports `dry_run=true`. An optional `If-Match` header follows RFC 9110: `*`, or a comma-separated list of one or more entity tags in which empty list elements are ignored. The `revision` from `GET /v1/config/export` is sent quoted, as in `If-Match: "<revision>"`.
-- Response: untyped import response (not covered by the JSON Schema).
+- Response: untyped import response (not covered by the JSON Schema): `{ "imported": true, "local_session_auth", "restart_required" }`.
+    - `restart_required` is `false` when the import changes nothing outside `[dependencies]`, since the dependency routes read the config on disk; any other change answers `true`.
 - Errors:
     - Unparseable TOML returns `400 config.invalid` with the same `details` as `POST /v1/config/validate`.
     - `400 request.invalid_param` (field `If-Match`) is returned for a header outside that grammar, including a bare unquoted revision.
@@ -1247,7 +1248,7 @@ Permission requests are created by ACP permission callbacks and by mediated comm
 
 ## Dependencies
 
-The runtime derives every package-manager command from config-declared install actions. Only install actions declared in config can be applied. System-scope actions escalate through `sudo -n` when the daemon is non-root and passwordless sudo is available; otherwise the `installer_runs` row is recorded as `privilege_required`.
+The runtime derives every package-manager command from config-declared install actions. Only install actions declared in config can be applied. These routes read `[dependencies]` from the config on disk, so an imported declaration applies without a restart. System-scope actions escalate through `sudo -n` when the daemon is non-root and passwordless sudo is available; otherwise the `installer_runs` row is recorded as `privilege_required`.
 
 ### `GET /v1/deps`
 

@@ -485,6 +485,11 @@ async fn security_check_uses_effective_bind_and_recent_auth_failures_only() {
     store.migrate().expect("migrate");
     seed_auth_failure(&path, "af_old", "2000-01-01T00:00:00.000000000Z", "invalid");
     let config_path = create_runtime_files(tempdir.path(), &path);
+    std::fs::write(
+        &config_path,
+        config.to_canonical_toml().expect("canonical test config"),
+    )
+    .expect("write runtime config");
     let home = tempdir.path().to_path_buf();
     std::fs::create_dir_all(&home).expect("create harness home");
     let app_state = AppState::with_effective_bind_and_runtime_paths(

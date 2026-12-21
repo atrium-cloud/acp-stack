@@ -106,7 +106,8 @@ pub(crate) struct ConfigImportQuery {
 /// restart the daemon for general config changes to take effect. Local
 /// session-tier auth and `[logging].acp_trace` are the exceptions because they
 /// are runtime gates that this handler updates immediately after the canonical
-/// config write succeeds.
+/// config write succeeds. `restart_required` is false when the import changes
+/// nothing outside `[dependencies]`.
 ///
 /// Query params:
 /// - `dry_run=true`: validates, canonicalizes, and reports metadata without
@@ -153,6 +154,17 @@ pub(crate) async fn config_import_handler(
         }
     }
 
+    let restart_required = match crate::config::load_for_runtime_reload(&target) {
+        Ok(previous) => !change_confined_to_dependencies(&previous, &incoming),
+        Err(error) => {
+            tracing::info!(
+                error = %crate::error::report(&error),
+                "config import: the previous config did not load; the import requires a restart"
+            );
+            true
+        }
+    };
+
     if let Some(parent) = target.parent() {
         crate::fs_util::create_dir_owner_only(parent)?;
     }
@@ -197,8 +209,19 @@ pub(crate) async fn config_import_handler(
     Ok(ApiSuccess::new(serde_json::json!({
         "imported": true,
         "local_session_auth": incoming.local.session_auth,
-        "restart_required": true,
+        "restart_required": restart_required,
     })))
+}
+
+/// The dependency routes read the live config, so an import that changes only
+/// `[dependencies]` takes effect without a restart.
+fn change_confined_to_dependencies(
+    previous: &crate::config::Config,
+    incoming: &crate::config::Config,
+) -> bool {
+    let mut previous = previous.clone();
+    previous.dependencies = incoming.dependencies.clone();
+    previous == *incoming
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
