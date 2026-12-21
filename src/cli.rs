@@ -15,6 +15,7 @@ mod logs;
 #[cfg(feature = "dev-tools")]
 pub(crate) use self::init::{init_request_defs, init_response_defs};
 mod metrics;
+mod node;
 mod reset;
 mod secrets;
 mod security;

@@ -24,6 +24,7 @@ use super::installer::InstallerCommand;
 use super::logging::LoggingCommand;
 use super::logs::LogsCommand;
 use super::metrics::MetricsCommand;
+use super::node::NodeCommand;
 use super::reset::ResetArgs;
 use super::secrets::SecretsCommand;
 use super::security::SecurityCommand;

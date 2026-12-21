@@ -153,8 +153,9 @@ The runtime installs and owns one Node.js major line, currently 26, for agents, 
 
 - `acps serve` takes the lock before its listener binds and installs in the background, so the API is up immediately. Agent spawns wait on the lock and never install; installer and dependency runs wait on it and retry a failed install.
 - `acps init` ensures it before the agent install step, and every agent install, agent update, and dependency apply ensures it first.
+- `acps node ensure` runs the same ensure on its own, with no config or state database, so a provisioning step can install Node before `acps init` and leave the init ensure a local check.
 - An install failure is logged and the work proceeds on whatever Node is on `PATH`. A recipe that needs Node declares it in `required_tools`, so on a host with no Node at all it fails with a typed prerequisites error.
-- A failed install of any kind (unreachable dist, checksum mismatch, or a build that will not run) is retried by the first ensure at least 10 minutes later, across serve restarts; earlier ensures return the recorded failure without touching the network.
+- A failed install of any kind (unreachable dist, checksum mismatch, or a build that will not run) is retried by the first ensure at least 10 minutes later, across serve restarts; earlier ensures return the recorded failure without touching the network. A failed `acps node ensure` is not recorded, so the ensure in `acps init` attempts the install itself.
 - Linux x64 and arm64 get the managed runtime. Other platforms log a warning and use the host Node.
 
 ### Readiness

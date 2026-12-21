@@ -104,6 +104,10 @@ fn run_cli(cli: Cli) -> Result<()> {
         // Detached with stdio redirected to its log file, but a failure is still
         // worth a durable `cli.error` row, unlike the sandbox helpers.
         Command::DepsApplyRun { args } => crate::cli::deps_apply_worker::run_worker(args),
+        Command::Node { command } => {
+            output.reject_json("node")?;
+            crate::cli::node::run_node_command(command)
+        }
         Command::Security { command } => {
             crate::cli::security::run_security_command(command, output)
         }

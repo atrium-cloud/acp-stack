@@ -860,6 +860,22 @@ acps deps apply [--yes] [--admin-key <key>]
 - System-scope actions escalate through `sudo -n` when the process is non-root and passwordless sudo is available. Otherwise they are recorded as `privilege_required`. Text output then prints the manual `sudo <shell> -c '…'` commands, and the command exits non-zero, unlike init, which skips and continues. With `--format json`, the skips are reported through the error summary and exit code.
 - Apply output includes the durable `apply_run_id`; failed runs point operators to `acps installer history --agent deps_apply`.
 
+## `acps node ensure`
+
+Installs the managed Node.js runtime with the same ensure `acps init` runs before its agent install. It needs only `HOME`, so it runs before `acps init` on a host with no config or state database.
+
+### Synopsis
+
+```sh
+acps node ensure
+```
+
+### Output
+
+- `managed Node.js <version> installed` or `managed Node.js <version> already present`, exit 0.
+- On failure, the error on stderr and exit 1. The failure starts no cooldown, so the next ensure attempts the install again. A failure another ensure recorded within the last 10 minutes is reported again without a new attempt.
+- Text only; `--format json` is rejected.
+
 ## `acps installer history`
 
 Lists recorded installer runs.

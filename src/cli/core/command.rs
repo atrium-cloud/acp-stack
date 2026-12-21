@@ -187,6 +187,13 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: DepsCommand,
     },
+    /// Manage the runtime-managed Node.js.
+    #[command(after_help = "Examples:
+  acps node ensure")]
+    Node {
+        #[command(subcommand)]
+        command: NodeCommand,
+    },
     /// Run runtime security self-checks.
     #[command(after_help = "Examples:
   acps security check

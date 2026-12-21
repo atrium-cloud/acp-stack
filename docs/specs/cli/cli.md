@@ -17,7 +17,7 @@
 | Skills         | `acps skills list/catalog/add/remove`, `acps skills source get/add/remove`                                                              |
 | Sessions       | `acps sessions list/status/new/load/resume/fork/prompt/cancel/close`                                                                    |
 | Logs/metrics   | `acps logs query`, `logs tail`, `metrics summary`                                                                                       |
-| Operations     | `acps deps check`, `deps apply`, `security check`, `security history`, `security show`, `installer history`                             |
+| Operations     | `acps deps check`, `deps apply`, `node ensure`, `security check`, `security history`, `security show`, `installer history`              |
 | WebSockets     | `acps ws connections`, `ws sessions`, `ws disconnect`                                                                                   |
 | Shell          | `acps completion <shell>`                                                                                                               |
 

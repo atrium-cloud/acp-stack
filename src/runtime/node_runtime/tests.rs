@@ -199,6 +199,43 @@ fn fresh_install_swaps_current_writes_npm_prefix_and_links_tools() {
 }
 
 #[test]
+fn an_install_ahead_of_init_leaves_the_agent_install_ensure_offline() {
+    let home = tempfile::tempdir().expect("home");
+    let fixture = serve_release(RELEASE, "v26.1.0", None);
+    let ready = NodeRuntimeStatus::Ready {
+        version: "v26.1.0".to_owned(),
+    };
+
+    assert_eq!(
+        ensure_ahead_for_platform(home.path(), LINUX_X64, &fixture.base).expect("ahead of init"),
+        ready
+    );
+    // Any network request would fail against the unreachable dist base.
+    assert_eq!(
+        ensure_for_platform(home.path(), LINUX_X64, UNREACHABLE_DIST_BASE, None)
+            .expect("agent install ensure"),
+        ready
+    );
+}
+
+#[test]
+fn a_failed_install_ahead_of_init_leaves_the_agent_install_ensure_free_to_retry() {
+    let home = tempfile::tempdir().expect("home");
+    let tampered = serve_release(RELEASE, "v26.1.0", Some(&"f".repeat(SHA256_HEX_LEN)));
+    ensure_ahead_for_platform(home.path(), LINUX_X64, &tampered.base)
+        .expect_err("tampered archive must fail");
+    let healthy = serve_release(RELEASE, "v26.1.0", None);
+
+    assert_eq!(
+        ensure_for_platform(home.path(), LINUX_X64, &healthy.base, None)
+            .expect("agent install ensure"),
+        NodeRuntimeStatus::Ready {
+            version: "v26.1.0".to_owned()
+        }
+    );
+}
+
+#[test]
 fn installed_release_takes_the_offline_fast_path() {
     let home = tempfile::tempdir().expect("home");
     seed_release(home.path(), OLDER_RELEASE, "v26.0.0");

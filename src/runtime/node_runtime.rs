@@ -134,6 +134,17 @@ pub fn ensure(home: &Path) -> Result<NodeRuntimeStatus> {
     ensure_holding(home, None)
 }
 
+/// [`ensure`] ahead of the caller that needs Node. A failure starts no cooldown, so that caller's
+/// own ensure still attempts the install.
+pub fn ensure_ahead(home: &Path) -> Result<NodeRuntimeStatus> {
+    if fixture_skip() {
+        return Ok(NodeRuntimeStatus::Unsupported {
+            reason: FIXTURE_SKIP_REASON.to_owned(),
+        });
+    }
+    ensure_ahead_for_platform(home, NodePlatform::host(), &dist_base())
+}
+
 /// [`ensure`] for installer and deps entry points, which proceed without managed Node: a recipe
 /// that needs it then fails its own `required_tools` check with a typed prerequisites error.
 pub fn ensure_before_install(home: &Path) {
@@ -175,6 +186,25 @@ fn ensure_for_platform(
     dist_base: &str,
     held: Option<ExclusiveFileLock>,
 ) -> Result<NodeRuntimeStatus> {
+    install_if_missing(home, platform, dist_base, held, record_install_failure)
+}
+
+fn ensure_ahead_for_platform(
+    home: &Path,
+    platform: NodePlatform<'_>,
+    dist_base: &str,
+) -> Result<NodeRuntimeStatus> {
+    install_if_missing(home, platform, dist_base, None, |_, _| {})
+}
+
+/// `on_failure` runs under the root's lock, before a waiting caller can read the marker.
+fn install_if_missing(
+    home: &Path,
+    platform: NodePlatform<'_>,
+    dist_base: &str,
+    held: Option<ExclusiveFileLock>,
+    on_failure: impl FnOnce(&Path, &StackError),
+) -> Result<NodeRuntimeStatus> {
     let Some(node_arch) = platform.node_arch() else {
         let status = platform.unsupported();
         tracing::warn!(
@@ -206,7 +236,7 @@ fn ensure_for_platform(
                     version
                 }
                 Err(error) => {
-                    record_install_failure(&root, &error);
+                    on_failure(&root, &error);
                     return Err(error);
                 }
             }
