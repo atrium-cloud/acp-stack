@@ -58,6 +58,7 @@ pub const FEATURE_MANAGED_SECRET_ENVIRONMENT: &str = "managed-secret-environment
 pub const FEATURE_MANAGED_PROVIDER_CREDENTIAL_SET: &str = "managed-provider-credential-set";
 pub const FEATURE_AGENT_UPDATE_COMPONENTS: &str = "agent-update-components";
 pub const FEATURE_AGENT_UPDATE_ARCHIVES: &str = "agent-update-archives";
+pub const FEATURE_INIT_PROVIDER_CHECK_TESTFLIGHT: &str = "init-provider-check-testflight";
 
 pub(crate) const SERVER_FEATURES: &[&str] = &[
     FEATURE_NETWORK_PROVIDER_WORKLOAD_ENV,
@@ -80,6 +81,7 @@ pub(crate) const SERVER_FEATURES: &[&str] = &[
     FEATURE_MANAGED_PROVIDER_CREDENTIAL_SET,
     FEATURE_AGENT_UPDATE_COMPONENTS,
     FEATURE_AGENT_UPDATE_ARCHIVES,
+    FEATURE_INIT_PROVIDER_CHECK_TESTFLIGHT,
 ];
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -95,7 +97,8 @@ pub(crate) struct ServerInfo {
     /// `workload-io-follow-links`, `sandbox-workload-env`,
     /// `provider-http-proxy`, `init-provider-check`,
     /// `managed-secret-environment`, `managed-provider-credential-set`,
-    /// `agent-update-components`, and `agent-update-archives`.
+    /// `agent-update-components`, `agent-update-archives`, and
+    /// `init-provider-check-testflight`.
     /// The list grows over time; an absent or empty list means none are present.
     features: &'static [&'static str],
 }
@@ -443,6 +446,7 @@ mod tests {
                 "managed-provider-credential-set",
                 "agent-update-components",
                 "agent-update-archives",
+                "init-provider-check-testflight",
             ])
         );
     }

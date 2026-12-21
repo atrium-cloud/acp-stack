@@ -91,6 +91,7 @@ pub(super) enum InitStateSignal {
         code: &'static str,
         status_code: Option<u16>,
         reason_category: Option<&'static str>,
+        agent_test: Option<crate::cli::agent::ProviderCheckAgentTest>,
     },
 }
 
@@ -244,11 +245,23 @@ impl InitStateSignal {
                 code,
                 status_code,
                 reason_category,
+                agent_test,
             } => {
                 payload.insert(
                     "signal".to_owned(),
                     Value::String("provider_check".to_owned()),
                 );
+                if let Some(agent_test) = agent_test {
+                    payload.insert(
+                        "agent_test".to_owned(),
+                        serde_json::json!({
+                            "elapsed_ms": agent_test.elapsed_ms,
+                            "fs_check": agent_test.fs_check,
+                            "phase": agent_test.phase,
+                            "session_delete": agent_test.session_delete,
+                        }),
+                    );
+                }
                 payload.insert(
                     "outcome".to_owned(),
                     Value::String(outcome.wire().to_owned()),

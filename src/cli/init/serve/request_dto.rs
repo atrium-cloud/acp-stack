@@ -169,6 +169,10 @@ pub(super) struct StartInitRequest {
     /// so a credential deposited at a higher revision is checked on the next close. Absent →
     /// false.
     provider_check: Option<bool>,
+    /// Run the provider check as the testflight turn: the registry's tool-using prompt and its
+    /// file check, with the configured model and mode, reported under the signal's `agent_test`.
+    /// Requires `provider_check`. Absent → false.
+    provider_check_testflight: Option<bool>,
     /// `[extensions]` tables staged into a freshly-created starter config,
     /// e.g. `{ "network-egress": { "type": "network-provider", "provider": [...] } }`.
     /// Semantic validation (name shape, per-type field discipline, the
@@ -773,6 +777,13 @@ impl StartInitRequest {
         args.acp_prompt_action = self.acp_prompt_action;
         args.defer_provider_credentials = self.defer_provider_credentials.unwrap_or(false);
         args.provider_check = self.provider_check.unwrap_or(false);
+        args.provider_check_testflight = self.provider_check_testflight.unwrap_or(false);
+        if args.provider_check_testflight && !args.provider_check {
+            return Err(StackError::InvalidParam {
+                field: "provider_check_testflight",
+                reason: "requires `provider_check: true`".to_owned(),
+            });
+        }
         args.prompt_extensions = self.extensions;
         args.prompt_sandbox_mask_paths = self.sandbox_mask_paths;
         args.prompt_sandbox_mask_files = self.sandbox_mask_files;

@@ -115,12 +115,26 @@ fn golden_provider_check_signal_bytes() {
         code: "prompt_failed",
         status_code: Some(401),
         reason_category: Some("client_error"),
+        agent_test: None,
     });
     session.apply_state_signal(InitStateSignal::ProviderCheck {
         outcome: ProviderCheckOutcome::Passed,
         code: "ok",
         status_code: None,
         reason_category: None,
+        agent_test: None,
+    });
+    session.apply_state_signal(InitStateSignal::ProviderCheck {
+        outcome: ProviderCheckOutcome::Failed,
+        code: "fs_check_missing",
+        status_code: None,
+        reason_category: None,
+        agent_test: Some(crate::cli::agent::ProviderCheckAgentTest {
+            phase: "fs_check",
+            elapsed_ms: 5210,
+            fs_check: "failed",
+            session_delete: "deleted",
+        }),
     });
     assert_eq!(
         recorded_frame(&session, 2),
@@ -129,6 +143,10 @@ fn golden_provider_check_signal_bytes() {
     assert_eq!(
         recorded_frame(&session, 3),
         r#"{"code":"ok","outcome":"passed","seq":3,"session_id":"init_golden_check","signal":"provider_check","type":"signal"}"#
+    );
+    assert_eq!(
+        recorded_frame(&session, 4),
+        r#"{"agent_test":{"elapsed_ms":5210,"fs_check":"failed","phase":"fs_check","session_delete":"deleted"},"code":"fs_check_missing","outcome":"failed","seq":4,"session_id":"init_golden_check","signal":"provider_check","type":"signal"}"#
     );
 }
 

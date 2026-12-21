@@ -269,6 +269,33 @@ fn provider_check_passes_on_the_close_after_a_good_deposit() {
 }
 
 #[test]
+fn a_testflight_provider_check_reports_the_agent_test_verdict() {
+    let server = InitServer::spawn();
+    let mut body = server.deferred_credential_body(true);
+    body["provider_check_testflight"] = json!(true);
+    let session_id = server.start(body);
+    server.parked_after_checks(&session_id, 0);
+    server.deposit(1, ACCEPTED_KEY);
+    server.close(&session_id);
+
+    let status = server.completed(&session_id);
+    assert_eq!(provider_checks(&status), [passed()]);
+    let signal = status["signals"]
+        .as_array()
+        .expect("signal replay")
+        .iter()
+        .find(|signal| signal["signal"] == "provider_check")
+        .expect("provider check signal");
+    assert_eq!(signal["agent_test"]["phase"], "done", "{signal}");
+    assert_eq!(signal["agent_test"]["fs_check"], "ok", "{signal}");
+    assert!(signal["agent_test"]["elapsed_ms"].is_u64(), "{signal}");
+    assert!(
+        !server.workspace.join(".acp-stack-testflight.txt").exists(),
+        "the testflight artifact is removed after the check"
+    );
+}
+
+#[test]
 fn a_failed_provider_check_reparks_until_a_higher_revision_passes() {
     let server = InitServer::spawn();
     let session_id = server.start(server.deferred_credential_body(true));

@@ -1907,6 +1907,13 @@
             ],
             "description": "Check the credential end to end before init commits: each discovery close runs one real\nturn with the configured model and reports a `provider_check` signal. The run parks for\nthe close even when no discovery prompt was issued, and a failed check parks it again,\nso a credential deposited at a higher revision is checked on the next close. Absent →\nfalse."
           },
+          "provider_check_testflight": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Run the provider check as the testflight turn: the registry's tool-using prompt and its\nfile check, with the configured model and mode, reported under the signal's `agent_test`.\nRequires `provider_check`. Absent → false."
+          },
           "extensions": {
             "type": "object",
             "default": {},
@@ -4726,7 +4733,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Advertised capability names, currently `network-provider-workload-env`,\n`agent-test-json`, `sandbox-mask-files`,\n`managed-node-runtime`, `sandbox-workload-user`, `sandbox-capability-drop`,\n`sandbox-workload-termination`, `workload-io-identity`,\n`host-exec-trusted-inputs`, `install-workload-reachability`,\n`sandbox-require-network-provider`, `sandbox-off-identity`,\n`workload-io-follow-links`, `sandbox-workload-env`,\n`provider-http-proxy`, `init-provider-check`,\n`managed-secret-environment`, `managed-provider-credential-set`,\n`agent-update-components`, and `agent-update-archives`.\nThe list grows over time; an absent or empty list means none are present."
+            "description": "Advertised capability names, currently `network-provider-workload-env`,\n`agent-test-json`, `sandbox-mask-files`,\n`managed-node-runtime`, `sandbox-workload-user`, `sandbox-capability-drop`,\n`sandbox-workload-termination`, `workload-io-identity`,\n`host-exec-trusted-inputs`, `install-workload-reachability`,\n`sandbox-require-network-provider`, `sandbox-off-identity`,\n`workload-io-follow-links`, `sandbox-workload-env`,\n`provider-http-proxy`, `init-provider-check`,\n`managed-secret-environment`, `managed-provider-credential-set`,\n`agent-update-components`, `agent-update-archives`, and\n`init-provider-check-testflight`.\nThe list grows over time; an absent or empty list means none are present."
           }
         },
         "required": [

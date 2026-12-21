@@ -462,6 +462,17 @@ pub(in crate::cli) struct ProviderCheckTurn {
     pub(in crate::cli) code: &'static str,
     pub(in crate::cli) status_code: Option<u16>,
     pub(in crate::cli) reason_category: Option<&'static str>,
+    /// Set when the turn was the testflight variant, so the caller can record it as the Agent test.
+    pub(in crate::cli) agent_test: Option<ProviderCheckAgentTest>,
+}
+
+/// The testflight turn's verdict, codes only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::cli) struct ProviderCheckAgentTest {
+    pub(in crate::cli) phase: &'static str,
+    pub(in crate::cli) elapsed_ms: u64,
+    pub(in crate::cli) fs_check: &'static str,
+    pub(in crate::cli) session_delete: &'static str,
 }
 
 impl ProviderCheckTurn {
@@ -475,15 +486,17 @@ impl ProviderCheckTurn {
     }
 }
 
-/// One real turn with the configured model and mode: a single attempt on the minimal prompt.
+/// One real turn with the configured model and mode, a single attempt. `testflight` runs the
+/// registry's tool-using testflight prompt and its file check; otherwise the minimal prompt runs.
 pub(in crate::cli) fn run_provider_check_turn(
     home: &Path,
     config: &Config,
     registry: &RegistryCatalog,
+    testflight: bool,
 ) -> ProviderCheckTurn {
     let args = AgentTestArgs {
-        // Explicit, so a registry testflight prompt and its artifact check never apply.
-        prompt: Some(DEFAULT_AGENT_TEST_PROMPT.to_owned()),
+        // An explicit prompt keeps the registry testflight prompt and its artifact check off.
+        prompt: (!testflight).then(|| DEFAULT_AGENT_TEST_PROMPT.to_owned()),
         timeout: DEFAULT_AGENT_TEST_TIMEOUT.to_owned(),
         progress_timeout: DEFAULT_AGENT_TEST_PROGRESS_TIMEOUT.to_owned(),
         one_shot: true,
@@ -492,11 +505,18 @@ pub(in crate::cli) fn run_provider_check_turn(
     if let Some(error) = &run.error {
         tracing::warn!(error = %crate::error::report(error), "provider check turn failed");
     }
-    let prompt_failure = run.outcome.prompt_failure;
+    let outcome = run.outcome;
+    let prompt_failure = outcome.prompt_failure;
     ProviderCheckTurn {
-        code: run.outcome.code,
+        code: outcome.code,
         status_code: prompt_failure.and_then(|failure| failure.status_code),
         reason_category: prompt_failure.map(|failure| failure.reason_category),
+        agent_test: testflight.then(|| ProviderCheckAgentTest {
+            phase: phase_for_code(outcome.code),
+            elapsed_ms: outcome.elapsed_ms,
+            fs_check: outcome.fs_check_status,
+            session_delete: outcome.cleanup.session_delete,
+        }),
     }
 }
 

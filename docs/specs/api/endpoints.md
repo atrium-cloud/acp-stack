@@ -73,6 +73,7 @@ Session-tier HTTP routes are also mounted on the local socket and serve only whi
         - Absent `existing_agent` replaces such a CLI with `agent_version` when given, else with the configured `[agent].harness_version`, else with its latest release. An ACP adapter acp-stack did not install is always replaced with its latest release.
     - `defer_provider_credentials` (boolean, default `false`): declares that the caller will push the configured provider's credential through the managed-state extension after init. A missing ref the push can deliver is not prompted and soft-passes, covering a custom provider's api-key ref, or a mapped key-based provider's api-key and companion env vars under the names the agent reads. A ref the push cannot deliver stays required and fails the session: a noncanonical api-key alias, a `VAR=template` inner ref, and an agent-native-auth provider's refs. Without the declaration, a missing provider ref fails the session.
     - `provider_check` (boolean, default `false`): every discovery close runs one real turn with the configured model and reports a `provider_check` signal. The run parks for the close even when no discovery prompt was issued, and a failed check parks it again for the next close. See [init.md](../init.md#provider-check).
+    - `provider_check_testflight` (boolean, default `false`): the provider check runs the registry's tool-using testflight prompt with its file check, and the `provider_check` signal carries `agent_test`. Requires `provider_check: true`; otherwise `400 request.invalid_param`.
 - Response: `{ "session_id": "...", "status": "running" }` in the standard success envelope. `status` is one of `running`, `waiting_for_input`, `awaiting_discovery_close`, `completed_awaiting_ack`, `errored`, `cancelled`, or `closed`. The same set backs the status route and the cancel route's `{session_id, status}` body.
 - Errors:
     - `409 init.session_active` is returned when another session is running or awaiting result acknowledgement. Also returned while a failure is parked (see lifecycle below).
@@ -179,11 +180,13 @@ Each `signal` frame reports one raw fact the wizard observed: a step starting or
 { "signal": "category_provisionally_settled", "category": "mode", "value": "default", "seq": 16, "session_id": "...", "type": "signal" }
 { "signal": "category_failed", "category": "skills", "code": "init.skills_install_failed", "seq": 17, "session_id": "...", "type": "signal" }
 { "signal": "provider_check", "outcome": "failed", "code": "prompt_failed", "status_code": 401, "reason_category": "client_error", "seq": 18, "session_id": "...", "type": "signal" }
+{ "signal": "provider_check", "outcome": "passed", "code": "ok", "agent_test": { "phase": "done", "elapsed_ms": 5210, "fs_check": "ok", "session_delete": "deleted" }, "seq": 19, "session_id": "...", "type": "signal" }
 ```
 
 - `error_code` is present only on a failed step. `reason` is present only on an inapplicable verdict. A `category_settled` `value` is `null` for a settlement that wrote nothing.
 - `source` is one of `args`, `registry`, `probe`, `discovery`, `discovery_unavailable`.
 - `provider_check.outcome` is `passed`, `failed`, or `skipped`, and `code` is the `acps agent test` outcome code verbatim (`ok`, `prompt_failed`, `prompt_timeout`, `agent_spawn_failed`, `agent_unsupported`, and the rest). `status_code`, the upstream HTTP status, and `reason_category` appear only with `prompt_failed`, `status_code` only when the upstream status was found. The fold takes no category from it.
+- `provider_check.agent_test` appears only on a `provider_check_testflight` run. `phase` is `spawn`, `initialize`, `session_new`, `session_config`, `prompt`, `fs_check`, `cleanup`, or `done`; `fs_check` is `ok`, `failed`, or `skipped`; `session_delete` is `deleted`, `cleanup_failed`, `unsupported`, or `skipped`; `elapsed_ms` is the turn's wall time.
 - Settlement values are ids and secret ref names only (the provider settles with the configured provider id, not the key behind it), never secret values.
 
 #### Signal Fold Model
@@ -1312,7 +1315,7 @@ A `running` row is reconciled to `failed` with `error.code = "deps.apply_abandon
 ```json
 {
   "version": "0.1.9",
-  "features": ["network-provider-workload-env", "agent-test-json", "sandbox-mask-files", "managed-node-runtime", "sandbox-workload-user", "sandbox-capability-drop", "sandbox-workload-termination", "workload-io-identity", "host-exec-trusted-inputs", "install-workload-reachability", "sandbox-require-network-provider", "sandbox-off-identity", "workload-io-follow-links", "sandbox-workload-env", "provider-http-proxy", "init-provider-check", "managed-secret-environment", "managed-provider-credential-set", "agent-update-components", "agent-update-archives"]
+  "features": ["network-provider-workload-env", "agent-test-json", "sandbox-mask-files", "managed-node-runtime", "sandbox-workload-user", "sandbox-capability-drop", "sandbox-workload-termination", "workload-io-identity", "host-exec-trusted-inputs", "install-workload-reachability", "sandbox-require-network-provider", "sandbox-off-identity", "workload-io-follow-links", "sandbox-workload-env", "provider-http-proxy", "init-provider-check", "managed-secret-environment", "managed-provider-credential-set", "agent-update-components", "agent-update-archives", "init-provider-check-testflight"]
 }
 ```
 
@@ -1339,6 +1342,7 @@ A `running` row is reconciled to `failed` with `error.code = "deps.apply_abandon
     - `managed-provider-credential-set` covers the `provider-credential-set` managed-state kind, the active provider set it writes, and its `agent_environment` answer (see [extensions.md](../extensions.md#kind-provider-credential-set))
     - `agent-update-components` covers `components` on the `POST /v1/agent/update` body and `features` on the `GET /v1/agent/update/status` body
     - `agent-update-archives` covers `archive` on each `components` entry of the `POST /v1/agent/update` body
+    - `init-provider-check-testflight` covers `provider_check_testflight` on the init create body and `agent_test` on the `provider_check` signal (see [init.md](../init.md#provider-check))
 
 ### `GET /v1/status/agent`
 

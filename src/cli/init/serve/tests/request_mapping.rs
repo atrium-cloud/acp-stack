@@ -45,6 +45,23 @@ fn start_init_request_maps_provider_check_into_args() {
         .into_init_args()
         .expect("valid request");
     assert!(!args.provider_check);
+    assert!(!args.provider_check_testflight);
+    let args = request_from_json(
+        r#"{"agent":"placebo","provider_check":true,"provider_check_testflight":true}"#,
+    )
+    .into_init_args()
+    .expect("valid request");
+    assert!(args.provider_check_testflight);
+    let error = request_from_json(r#"{"agent":"placebo","provider_check_testflight":true}"#)
+        .into_init_args()
+        .expect_err("the testflight variant is a kind of provider check");
+    assert!(matches!(
+        error,
+        StackError::InvalidParam {
+            field: "provider_check_testflight",
+            ..
+        }
+    ));
 }
 
 #[test]

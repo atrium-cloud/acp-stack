@@ -34,7 +34,9 @@ pub(super) fn await_discovery_close_checked(
     loop {
         match prompt::park_for_discovery_close()? {
             DiscoveryWait::Closed => {
-                if run_provider_check(home, registry, config)? != ProviderCheckOutcome::Failed {
+                if run_provider_check(home, registry, config, args.provider_check_testflight)?
+                    != ProviderCheckOutcome::Failed
+                {
                     return Ok(DiscoveryWait::Closed);
                 }
             }
@@ -49,9 +51,10 @@ fn run_provider_check(
     home: &Path,
     registry: &RegistryCatalog,
     config: &Config,
+    testflight: bool,
 ) -> Result<ProviderCheckOutcome> {
     provision_agent_headless_config(config, home)?;
-    let turn = crate::cli::agent::run_provider_check_turn(home, config, registry);
+    let turn = crate::cli::agent::run_provider_check_turn(home, config, registry, testflight);
     let outcome = if turn.passed() {
         ProviderCheckOutcome::Passed
     } else if turn.unsupported() {
@@ -65,6 +68,7 @@ fn run_provider_check(
         code: turn.code,
         status_code: turn.status_code,
         reason_category: turn.reason_category,
+        agent_test: turn.agent_test,
     });
     Ok(outcome)
 }
