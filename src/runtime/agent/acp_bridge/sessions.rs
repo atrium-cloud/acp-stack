@@ -644,6 +644,7 @@ fn map_prompt_error(classified: Classified) -> StackError {
             Some(code) if code != 0 => StackError::InferenceRequestFailed {
                 status_code: code,
                 reason_category: classified.reason_category,
+                provider_code: classified.provider_code,
             },
             // An inference class with no status code would persist
             // `status_code = 0`, a meaningless row.

@@ -147,7 +147,7 @@ Message identity columns: `migrations/017_prompt_message_ids.sqlite.sql`, `migra
 
 Detail payloads per class:
 
-- `inference_5xx` / `inference_4xx`: `failure_detail_json` carries `{ "status_code": <u16>, "reason_category": "<static-label>" }`, populated by the classifier (see `docs/specs/runtime.md`).
+- `inference_5xx` / `inference_4xx`: `failure_detail_json` carries `{ "status_code": <u16>, "reason_category": "<static-label>", "provider_code"?: "<code>" }`, populated by the classifier (see `docs/specs/runtime.md`).
 - `stalled`: the sweeper writes `error_code = 'prompt.stalled'` and a fixed `error_message`; `failure_detail_json` is NULL.
 
 ## Event Model
@@ -203,7 +203,7 @@ Session-scoped events written when a prompt reaches a terminal status:
 
 | Kind                      | Level | Source   | Payload                                                                                | Emit site                                           |
 | ------------------------- | ----- | -------- | --------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `prompt.inference_failed` | warn  | `system` | `{ "prompt_id", "status_code": <u16>, "reason_category": "<label>", "cause": "<text>" }` | Supervisor, on `StackError::InferenceRequestFailed` |
+| `prompt.inference_failed` | warn  | `system` | `{ "prompt_id", "status_code": <u16>, "reason_category": "<label>", "provider_code"?: "<code>", "cause": "<text>" }` | Supervisor, on `StackError::InferenceRequestFailed` |
 | `prompt.stalled`          | warn  | `system` | `{ "prompt_id", "threshold_secs": <u64>, "cause": "<text>" }`                            | Stale-prompt sweeper, after flipping the row        |
 | `prompt.stall_resolved`   | info  | `system` | `{ "prompt_id", "status": "<status>", "stop_reason": "<reason>" \| null, "error_code": "<code>" \| null }` | Supervisor, when the agent's result replaces `stalled`, before that result's own event |
 | `prompt.errored`          | error | `system` | `{ "prompt_id", "error_code": "<code>", "cause": "<text>" }`                             | Supervisor, on any other terminal error             |
@@ -274,9 +274,10 @@ Consumers that treat `session.update` as evidence the agent started streaming mu
 
 The `prompt.inference_failed` payload is intentionally sanitized:
 
-- Only `status_code` and a `reason_category` from a fixed static enum reach SQLite: `rate_limit`, `internal_server_error`, `bad_gateway`, `service_unavailable`, `gateway_timeout`, `server_overloaded`, `client_error`, `unknown`.
+- `status_code` and labels from fixed static catalogs are all that reaches SQLite. `reason_category` is `rate_limit`, `internal_server_error`, `bad_gateway`, `service_unavailable`, `gateway_timeout`, `server_overloaded`, `client_error`, or `unknown`.
+- `provider_code` is the provider's own error code, present when the failure carries one from the catalog in [runtime.md](runtime.md#sanitization-contract).
 - Upstream URLs, request headers, response bodies, and any secret material in the SDK's rendered error string never flow into the persisted event or row.
-- The classifier (`src/runtime/agent/inference_failure.rs`) is the only code path allowed to inspect the raw error string. It returns only a `&'static str` category plus the parsed status code.
+- The classifier (`src/runtime/agent/inference_failure.rs`) is the only code path allowed to inspect the raw error string. It returns only `&'static str` labels plus the parsed status code.
 
 ### Permission Decision Events
 

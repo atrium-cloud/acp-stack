@@ -810,13 +810,14 @@ pub enum StackError {
         context: Box<AgentRequestContext>,
     },
 
-    /// Carries only a status code and a vetted `'static` label, so raw
+    /// Carries only a status code and vetted `'static` labels, so raw
     /// upstream text (URLs, headers, bodies, secrets) never reaches the state
     /// store or events.
     #[error("inference endpoint returned {status_code} ({reason_category})")]
     InferenceRequestFailed {
         status_code: u16,
         reason_category: &'static str,
+        provider_code: Option<&'static str>,
     },
 
     /// `code` is the machine channel `agent test --format json` reports

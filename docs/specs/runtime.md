@@ -329,15 +329,17 @@ The agent's `session/prompt` call can fail when the underlying inference provide
 
 The classifier reads a status code (400 to 599) from the first of these that matches:
 
+- A known provider code leading the message and followed by a colon (`roam_model_unavailable: <message>`), the shape Pi gives a failure that arrives inside a stream. The code's own status applies.
+- `<provider> API error (<status>):` at the start of the message, the shape Pi gives an HTTP refusal from any provider.
 - A status leading the message and followed by whitespace or a colon, the shape adapters that relay SDK errors verbatim produce (`403 status code (no body)`, `401: <body>`).
 - A status after a prefix word: `status:`, `status code`, `status`, `HTTP`, or an `HTTP/<version>` status line.
 - A canonical reason phrase (`Too Many Requests`, `Internal Server Error`, `Bad Gateway`, `Service Unavailable`, `Gateway Timeout`), taking a status right before the phrase and otherwise the phrase's own status.
 
 #### Sanitization Contract
 
-- The classifier returns `Classified { class, status_code: Option<u16>, reason_category: &'static str }`.
-- Only the enum variant, the parsed `u16`, and a `&'static str` drawn from a fixed catalog can flow out. The raw upstream message never reaches state, events, or API responses.
-- Callers persist `reason_category` directly into `prompts.failure_detail_json` and the `prompt.inference_failed` event payload.
+- The classifier returns `Classified { class, status_code: Option<u16>, reason_category: &'static str, provider_code: Option<&'static str> }`.
+- Only the enum variant, the parsed `u16`, and `&'static str` labels drawn from fixed catalogs can flow out. The raw upstream message never reaches state, events, or API responses.
+- Callers persist `reason_category` and, when present, `provider_code` directly into `prompts.failure_detail_json` and the `prompt.inference_failed` event payload.
 
 The `reason_category` catalog is:
 
@@ -349,6 +351,20 @@ The `reason_category` catalog is:
 - `server_overloaded` (HTTP 529)
 - `client_error` (any other 4xx)
 - `unknown` (no status code parsed)
+
+`provider_code` is the provider's own error code, matched exactly against a fixed catalog. It is read from the leading `<code>:` form or from the `code` of the JSON error object after `<provider> API error (<status>):`. The catalog is:
+
+- `roam_invalid_request` (HTTP 400)
+- `roam_context_length_exceeded` (HTTP 400)
+- `roam_key_invalid` (HTTP 401)
+- `roam_usage_exhausted` (HTTP 402)
+- `roam_key_limit_reached` (HTTP 403)
+- `roam_model_not_found` (HTTP 404)
+- `roam_request_too_large` (HTTP 413)
+- `roam_queue_full` (HTTP 429)
+- `roam_server_error` (HTTP 502)
+- `roam_model_unavailable` (HTTP 503)
+- `roam_unavailable` (HTTP 503)
 
 #### Class Mapping
 

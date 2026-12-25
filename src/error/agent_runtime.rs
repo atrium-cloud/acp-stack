@@ -130,6 +130,7 @@ pub(super) fn public_message(err: &StackError) -> Option<String> {
         InferenceRequestFailed {
             status_code,
             reason_category,
+            ..
         } => format!("inference endpoint returned {status_code} ({reason_category})"),
         // `reason` embeds workspace paths and spawn argv (see the enum doc);
         // the stage name is the identifier the API may carry.

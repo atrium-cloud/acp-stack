@@ -1,7 +1,7 @@
 //! Inference-failure classifier for ACP agent JSON-RPC errors.
 //!
 //! Sanitization invariant: [`Classified`] carries only an enum, an
-//! `Option<u16>`, and a `&'static str`, so no secret text embedded in
+//! `Option<u16>`, and `&'static str` labels, so no secret text embedded in
 //! `err.to_string()` can reach SQLite or events through this type.
 
 use agent_client_protocol::Error as AcpError;
@@ -21,6 +21,22 @@ pub mod reason {
     pub const UNKNOWN: &str = "unknown";
 }
 
+/// Roam's error codes, each with the HTTP status it stands for. A failure sent
+/// inside a stream that already answered 200 carries the code alone.
+const PROVIDER_CODES: &[(&str, u16)] = &[
+    ("roam_invalid_request", 400),
+    ("roam_context_length_exceeded", 400),
+    ("roam_key_invalid", 401),
+    ("roam_usage_exhausted", 402),
+    ("roam_key_limit_reached", 403),
+    ("roam_model_not_found", 404),
+    ("roam_request_too_large", 413),
+    ("roam_queue_full", 429),
+    ("roam_server_error", 502),
+    ("roam_model_unavailable", 503),
+    ("roam_unavailable", 503),
+];
+
 /// Classifier output. Only `'static`/primitive fields, so no part of the
 /// original error text can be transitively persisted by callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +47,8 @@ pub struct Classified {
     pub status_code: Option<u16>,
     /// Stable, vetted reason label.
     pub reason_category: &'static str,
+    /// The provider's own error code, when it is one of [`PROVIDER_CODES`].
+    pub provider_code: Option<&'static str>,
 }
 
 impl Classified {
@@ -39,6 +57,7 @@ impl Classified {
             class: FailureClass::AgentRequest,
             status_code: None,
             reason_category: reason::UNKNOWN,
+            provider_code: None,
         }
     }
 }
@@ -47,24 +66,32 @@ impl Classified {
 /// (`Inference5xx`/`Inference4xx`) or `AgentRequest` for everything else.
 pub fn classify(err: &AcpError) -> Classified {
     let rendered = err.to_string();
+    if let Some((provider_code, status_code)) = leading_provider_code(&rendered) {
+        return classify_status(status_code, Some(provider_code));
+    }
+    if let Some((status_code, body)) = split_api_error(&rendered) {
+        return classify_status(status_code, body_provider_code(body));
+    }
     match extract_status_code(&rendered) {
-        Some(status_code) => classify_status(status_code),
+        Some(status_code) => classify_status(status_code, None),
         None => Classified::unknown(),
     }
 }
 
-fn classify_status(status_code: u16) -> Classified {
+fn classify_status(status_code: u16, provider_code: Option<&'static str>) -> Classified {
     if (500..600).contains(&status_code) || status_code == 529 {
         Classified {
             class: FailureClass::Inference5xx,
             status_code: Some(status_code),
             reason_category: reason_for(status_code),
+            provider_code,
         }
     } else if (400..500).contains(&status_code) {
         Classified {
             class: FailureClass::Inference4xx,
             status_code: Some(status_code),
             reason_category: reason_for(status_code),
+            provider_code,
         }
     } else {
         Classified::unknown()
@@ -82,6 +109,51 @@ fn reason_for(status_code: u16) -> &'static str {
         code if (400..500).contains(&code) => reason::CLIENT_ERROR,
         _ => reason::UNKNOWN,
     }
+}
+
+fn known_provider_code(candidate: &str) -> Option<(&'static str, u16)> {
+    PROVIDER_CODES
+        .iter()
+        .copied()
+        .find(|(code, _)| *code == candidate)
+}
+
+/// The code of a failure Pi received mid-stream, rendered `<code>: <message>`.
+fn leading_provider_code(rendered: &str) -> Option<(&'static str, u16)> {
+    let (candidate, _) = rendered.split_once(':')?;
+    known_provider_code(candidate)
+}
+
+/// Pi's rendering of an HTTP refusal, `<provider> API error (<status>): <body>`,
+/// as the status and the body. The provider must be a plain name opening the
+/// message, so the same words quoted inside a body never match.
+fn split_api_error(rendered: &str) -> Option<(u16, &str)> {
+    let (provider, rest) = rendered.split_once(" API error (")?;
+    let is_name = !provider.is_empty()
+        && provider.chars().all(|character| {
+            character.is_alphanumeric() || matches!(character, ' ' | '-' | '_' | '.' | '/')
+        });
+    let (status, body) = rest.split_once("):")?;
+    if !is_name || status.len() != 3 {
+        return None;
+    }
+    Some((parse_status_at(status)?, body))
+}
+
+/// The known `code` of the JSON error object a refusal's body holds, after the
+/// status Pi repeats when the object has no message.
+fn body_provider_code(body: &str) -> Option<&'static str> {
+    let body = body.trim_start();
+    let object = match leading_status_code(body) {
+        Some(_) => body[3..].trim_start(),
+        None => body,
+    };
+    // Reads one value, so text following the object does not hide its code.
+    let error = serde_json::Deserializer::from_str(object)
+        .into_iter::<serde_json::Value>()
+        .next()?
+        .ok()?;
+    known_provider_code(error.get("code")?.as_str()?).map(|(code, _)| code)
 }
 
 /// First plausible 3-digit status code (400..600) leading the message, preceded
@@ -368,8 +440,62 @@ mod tests {
     }
 
     #[test]
+    fn classifies_pi_api_errors_and_known_provider_codes() {
+        // The renderings Pi 1.11.0 produces.
+        let cases: &[(&str, u16, &str, Option<&str>)] = &[
+            (
+                r#"roam API error (402): 402 {"code":"forbidden","reason":"usage_exhausted","request_id":"x"}"#,
+                402,
+                reason::CLIENT_ERROR,
+                None,
+            ),
+            (
+                r#"roam API error (403): {"type":"permission_error","code":"roam_key_limit_reached","message":"...","request_id":"x"}"#,
+                403,
+                reason::CLIENT_ERROR,
+                Some("roam_key_limit_reached"),
+            ),
+            (
+                r#"roam API error (402): 402 {"code":"roam_usage_exhausted","request_id":"x"}"#,
+                402,
+                reason::CLIENT_ERROR,
+                Some("roam_usage_exhausted"),
+            ),
+            (
+                "roam_model_unavailable: The model is not responding.",
+                503,
+                reason::SERVICE_UNAVAILABLE,
+                Some("roam_model_unavailable"),
+            ),
+            (
+                "OpenAI API error (429): 429 status code (no body)",
+                429,
+                reason::RATE_LIMIT,
+                None,
+            ),
+            (
+                r#"roam API error (403): {"code":"roam_sk-secret","message":"roam_unavailable: x"}"#,
+                403,
+                reason::CLIENT_ERROR,
+                None,
+            ),
+        ];
+        for (message, status_code, reason_category, provider_code) in cases {
+            let result = classify(&make_error(message));
+            assert_eq!(result.status_code, Some(*status_code), "case `{message}`");
+            assert_eq!(result.reason_category, *reason_category, "case `{message}`");
+            assert_eq!(result.provider_code, *provider_code, "case `{message}`");
+        }
+    }
+
+    #[test]
     fn ignores_numbers_that_do_not_lead_the_message_as_a_status() {
         for message in [
+            "OpenAI API error (4290): too long",
+            "OpenAI API error (after 429 tries): gave up",
+            r#"tool failed: "OpenAI API error (429): slow down""#,
+            "the relay sent roam_unavailable: try later",
+            "roam_unknown: try later",
             "Connection error.",
             "request failed after 403 retries",
             "4031 status code (no body)",

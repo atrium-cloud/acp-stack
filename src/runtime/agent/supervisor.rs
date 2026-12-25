@@ -1152,6 +1152,7 @@ mod tests {
             Outcome::Settled(Err(StackError::InferenceRequestFailed {
                 status_code: 429,
                 reason_category: "rate_limit",
+                provider_code: None,
             })),
             Some("prm_rate_limit"),
         );
@@ -1166,6 +1167,44 @@ mod tests {
         );
         assert_eq!(payload["status_code"], 429);
         assert_eq!(payload["reason_category"], "rate_limit");
+        assert!(payload.get("provider_code").is_none());
+    }
+
+    #[test]
+    fn a_provider_code_reaches_the_event_and_the_persisted_detail() {
+        let terminal = build_terminal_outcome_with_prompt_id(
+            Outcome::Settled(Err(StackError::InferenceRequestFailed {
+                status_code: 402,
+                reason_category: "client_error",
+                provider_code: Some("roam_usage_exhausted"),
+            })),
+            Some("prm_usage"),
+        );
+
+        let event = terminal.session_event.expect("inference failure event");
+        let payload: serde_json::Value =
+            serde_json::from_str(&event.payload_json).expect("payload is json");
+        assert_eq!(
+            payload,
+            json!({
+                "prompt_id": "prm_usage",
+                "status_code": 402,
+                "reason_category": "client_error",
+                "provider_code": "roam_usage_exhausted",
+                "cause": "inference endpoint returned 402 (client_error)",
+            })
+        );
+        let detail: serde_json::Value =
+            serde_json::from_str(&terminal.failure_detail_json.expect("failure detail"))
+                .expect("detail is json");
+        assert_eq!(
+            detail,
+            json!({
+                "status_code": 402,
+                "reason_category": "client_error",
+                "provider_code": "roam_usage_exhausted",
+            })
+        );
     }
 
     #[test]

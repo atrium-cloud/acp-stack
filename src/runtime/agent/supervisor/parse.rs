@@ -120,41 +120,40 @@ pub(super) fn build_terminal_outcome_with_prompt_id(
                 StackError::InferenceRequestFailed {
                     status_code,
                     reason_category,
+                    provider_code,
                 } => {
                     let failure_class = if (400..500).contains(status_code) {
                         FailureClass::Inference4xx
                     } else {
                         FailureClass::Inference5xx
                     };
-                    let detail = json!({
+                    let mut detail = json!({
                         "status_code": status_code,
                         "reason_category": reason_category,
-                    })
-                    .to_string();
+                    });
+                    if let Some(provider_code) = provider_code {
+                        detail["provider_code"] = json!(provider_code);
+                    }
                     // `public` is the scrubbed message already stored on the
                     // prompt row, so a transcript reads the cause off the event
                     // without a second read and local paths, I/O text, and
                     // subprocess output stay out of it.
-                    let payload = json!({
-                        "prompt_id": prompt_id_for_event,
-                        "status_code": status_code,
-                        "reason_category": reason_category,
-                        "cause": &public,
-                    })
-                    .to_string();
+                    let mut payload = detail.clone();
+                    payload["prompt_id"] = json!(prompt_id_for_event);
+                    payload["cause"] = json!(&public);
                     TerminalOutcome {
                         status: PromptStatus::Errored,
                         stop_reason: None,
                         error_code: Some(code),
                         error_message: Some(public),
                         failure_class: Some(failure_class.as_str()),
-                        failure_detail_json: Some(detail),
+                        failure_detail_json: Some(detail.to_string()),
                         session_event: Some(TerminalSessionEvent {
                             level: "warn",
                             source: EVENT_SOURCE_SYSTEM,
                             kind: EVENT_KIND_PROMPT_INFERENCE_FAILED,
                             message: "inference endpoint failure",
-                            payload_json: payload,
+                            payload_json: payload.to_string(),
                         }),
                     }
                 }

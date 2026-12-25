@@ -105,9 +105,8 @@ const EVIDENCE_TEXT_TAIL_BYTES: usize = 2048;
 const FS_CHECK_SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
 const FS_CHECK_SETTLE_INTERVAL: Duration = Duration::from_millis(100);
 
-/// The inference-failure classifier's vetted fields for a prompt the adapter rejected: the
-/// same pair a real prompt row persists as its failure detail, so no raw provider text rides
-/// along.
+/// The inference-failure classifier's vetted status and reason for a prompt the adapter
+/// rejected, so no raw provider text rides along.
 #[derive(Debug, Clone, Copy)]
 struct PromptFailure {
     status_code: Option<u16>,
@@ -120,6 +119,7 @@ impl PromptFailure {
             StackError::InferenceRequestFailed {
                 status_code,
                 reason_category,
+                ..
             } => Self {
                 status_code: Some(*status_code),
                 reason_category: *reason_category,
