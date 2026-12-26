@@ -359,6 +359,7 @@ The `reason_category` catalog is:
 - `roam_key_invalid` (HTTP 401)
 - `roam_usage_exhausted` (HTTP 402)
 - `roam_key_limit_reached` (HTTP 403)
+- `roam_limit_reached` (HTTP 403)
 - `roam_model_not_found` (HTTP 404)
 - `roam_request_too_large` (HTTP 413)
 - `roam_queue_full` (HTTP 429)

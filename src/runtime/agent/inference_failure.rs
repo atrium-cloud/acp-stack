@@ -29,6 +29,7 @@ const PROVIDER_CODES: &[(&str, u16)] = &[
     ("roam_key_invalid", 401),
     ("roam_usage_exhausted", 402),
     ("roam_key_limit_reached", 403),
+    ("roam_limit_reached", 403),
     ("roam_model_not_found", 404),
     ("roam_request_too_large", 413),
     ("roam_queue_full", 429),
